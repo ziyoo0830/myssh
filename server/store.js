@@ -117,6 +117,8 @@ function normalizeSessions(data) {
           scrollback: Number(s.scrollback) || 5000,
           logging: { enabled: !!s.logging?.enabled },
           acceptNewHostKey: !!s.acceptNewHostKey,
+          // 保活会话的启动命令（例如 tmux attach hermes-x）
+          ...(s.startCommand ? { startCommand: String(s.startCommand) } : {}),
         }))
     : [];
   return { version: 1, folders, sessions };

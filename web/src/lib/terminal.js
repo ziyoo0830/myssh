@@ -148,6 +148,23 @@ export class TerminalSession {
       return false;
     });
 
+    // Ctrl + 滚轮：调整当前终端字号并自动重排
+    const wheelTarget = this.hostEl || term.element;
+    if (wheelTarget) {
+      wheelTarget.addEventListener(
+        'wheel',
+        (event) => {
+          if (!event.ctrlKey) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const next = (Number(this.session.fontSize) || 14) + (event.deltaY < 0 ? 1 : -1);
+          this.setFontSize(next);
+          if (this._notify) this._notify(`字号 ${this.session.fontSize}px`);
+        },
+        { capture: true, passive: false }
+      );
+    }
+
     this.fitAddon = new FitAddon();
     this.searchAddon = new SearchAddon();
     term.loadAddon(this.fitAddon);
