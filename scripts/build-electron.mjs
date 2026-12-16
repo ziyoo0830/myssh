@@ -192,7 +192,9 @@ function electronDistDir() {
     path.join(ROOT, 'node_modules', 'electron', 'dist'),
   ];
   for (const candidate of candidates) {
-    if (isFile(path.join(candidate, 'electron.exe'))) return candidate;
+    const marker = process.platform === 'darwin' ? 'Electron.app' : process.platform === 'linux' ? 'electron' : 'electron.exe';
+    const markerPath = path.join(candidate, marker);
+    if (process.platform === 'darwin' ? isDir(markerPath) : isFile(markerPath)) return candidate;
   }
   return null;
 }
@@ -310,14 +312,50 @@ function copyElectronRuntime(electronDist) {
     }
   }
 
-  // Electron looks for resources/app relative to the executable, so renaming
-  // electron.exe to MySSH.exe is enough to get a branded single-process app.
-  const sourceExe = path.join(OUT, 'electron.exe');
-  const targetExe = path.join(OUT, 'MySSH.exe');
-  if (!isFile(sourceExe)) fail('Electron runtime did not contain electron.exe');
-  if (isFile(targetExe)) fs.rmSync(targetExe, { force: true });
+  return brandRuntime();
+}
+
+/** 把 Electron 运行时改成自己的名字：Windows 改名 exe，macOS 改名 .app，Linux 改名二进制。 */
+function brandRuntime() {
+  if (process.platform === 'win32') {
+    const sourceExe = path.join(OUT, 'electron.exe');
+    const targetExe = path.join(OUT, 'MySSH.exe');
+    if (!isFile(sourceExe)) fail('Electron runtime did not contain electron.exe');
+    fs.rmSync(targetExe, { force: true });
+    fs.renameSync(sourceExe, targetExe);
+    log('electron.exe -> MySSH.exe');
+    return targetExe;
+  }
+
+  if (process.platform === 'darwin') {
+    const appDir = path.join(OUT, 'MySSH.app');
+    const sourceApp = path.join(OUT, 'Electron.app');
+    if (!isDir(sourceApp)) fail('Electron runtime did not contain Electron.app');
+    fs.rmSync(appDir, { recursive: true, force: true });
+    fs.renameSync(sourceApp, appDir);
+    const macosDir = path.join(appDir, 'Contents', 'MacOS');
+    const src = path.join(macosDir, 'Electron');
+    const dst = path.join(macosDir, 'MySSH');
+    if (isFile(src)) fs.renameSync(src, dst);
+    const plist = path.join(appDir, 'Contents', 'Info.plist');
+    if (isFile(plist)) {
+      const xml = fs
+        .readFileSync(plist, 'utf8')
+        .replace(/<string>Electron<\/string>/g, '<string>MySSH</string>')
+        .replace(/com\.github\.Electron/g, 'com.myssh.app');
+      fs.writeFileSync(plist, xml, 'utf8');
+    }
+    log('Electron.app -> MySSH.app');
+    return dst;
+  }
+
+  const sourceExe = path.join(OUT, 'electron');
+  const targetExe = path.join(OUT, 'myssh');
+  if (!isFile(sourceExe)) fail('Electron runtime did not contain electron');
+  fs.rmSync(targetExe, { force: true });
   fs.renameSync(sourceExe, targetExe);
-  log('electron.exe -> MySSH.exe');
+  fs.chmodSync(targetExe, 0o755);
+  log('electron -> myssh');
   return targetExe;
 }
 
@@ -412,9 +450,16 @@ function writeStartCmd() {
   fs.writeFileSync(path.join(OUT, 'start-nogpu.cmd'), safe, 'utf8');
 }
 
+function writeLinuxLauncher() {
+  const content = ['#!/bin/sh', 'cd "$(dirname "$0")" && exec ./myssh "$@"', ''].join('\n');
+  const target = path.join(OUT, 'myssh.sh');
+  fs.writeFileSync(target, content, 'utf8');
+  fs.chmodSync(target, 0o755);
+}
+
 function main() {
-  if (process.platform !== 'win32') {
-    fail('this script assembles the Windows build; run it on Windows');
+  if (!['win32', 'darwin', 'linux'].includes(process.platform)) {
+    fail(`unsupported platform: ${process.platform}`);
   }
 
   log(`project: ${ROOT}`);
@@ -454,10 +499,13 @@ function main() {
   writeAppPackageJson();
   writeServerPackageJson();
   writeReadme();
-  writeStartCmd();
+  if (process.platform === 'win32') writeStartCmd();
+  if (process.platform === 'linux') writeLinuxLauncher();
 
-  const exeSize = fs.statSync(exe).size;
-  if (exeSize < 1024 * 1024) fail(`MySSH.exe looks too small (${exeSize} bytes)`);
+  if (process.platform === 'win32') {
+    const exeSize = fs.statSync(exe).size;
+    if (exeSize < 1024 * 1024) fail(`MySSH.exe looks too small (${exeSize} bytes)`);
+  }
   assertFile(path.join(APP_DIR, 'desktop-electron', 'main.js'), 'resources/app/desktop-electron/main.js');
   assertFile(path.join(APP_DIR, 'server', 'electron-bridge.js'), 'resources/app/server/electron-bridge.js');
   assertFile(path.join(APP_DIR, 'public', 'index.html'), 'resources/app/public/index.html');
@@ -467,7 +515,7 @@ function main() {
   log(`done: ${files} files, ${formatSize(total)}`);
   log(`exe: ${exe}`);
   log(`folder: ${OUT}`);
-  log('launch: double-click MySSH.exe');
+  log(process.platform === 'darwin' ? 'launch: open MySSH.app' : process.platform === 'linux' ? 'launch: ./myssh.sh' : 'launch: double-click MySSH.exe');
 }
 
 try {

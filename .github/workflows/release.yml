@@ -1,6 +1,6 @@
 name: build-and-release
 
-# 打 tag（v1.0.0）自动构建并发布 Release；
+# 打 tag（v1.0.0）自动构建三平台并发布 Release；
 # 也可以在 Actions 页面点 "Run workflow" 手动指定版本号。
 on:
   push:
@@ -17,8 +17,23 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-latest
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            artifact: MySSH-windows-x64.zip
+          - name: macos-x64
+            os: macos-13
+            artifact: MySSH-macos-x64.zip
+          - name: linux-x64
+            os: ubuntu-latest
+            artifact: MySSH-linux-x64.tar.gz
+
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -47,12 +62,33 @@ jobs:
       - name: 打包桌面版
         run: node scripts/build-electron.mjs
 
-      - name: 冒烟测试
+      - name: 冒烟测试（仅 Windows）
+        if: matrix.os == 'windows-latest'
         run: node scripts/smoke-test.js
 
-      - name: 压缩成品
+      # macOS 未签名会被 Gatekeeper 拦，这里做 ad-hoc 签名
+      - name: ad-hoc 签名（macOS）
+        if: matrix.os == 'macos-13'
+        run: codesign --force --deep --sign - dist/MySSH-electron/MySSH.app
+
+      - name: 压缩成品（Windows）
+        if: matrix.os == 'windows-latest'
         shell: pwsh
-        run: Compress-Archive -Path dist/MySSH-electron -DestinationPath dist/MySSH-electron.zip -CompressionLevel Optimal
+        run: Compress-Archive -Path dist/MySSH-electron -DestinationPath "dist/${{ matrix.artifact }}" -CompressionLevel Optimal
+
+      - name: 压缩成品（macOS）
+        if: matrix.os == 'macos-13'
+        run: ditto -c -k --keepParent dist/MySSH-electron "dist/${{ matrix.artifact }}"
+
+      - name: 压缩成品（Linux）
+        if: matrix.os == 'ubuntu-latest'
+        run: tar -czf "dist/${{ matrix.artifact }}" -C dist MySSH-electron
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.artifact }}
 
       - name: 发布 Release
         uses: softprops/action-gh-release@v2
@@ -62,8 +98,10 @@ jobs:
           body: |
             MySSH ${{ github.event.inputs.tag || github.ref_name }}
 
-            解压后双击 `MySSH.exe` 即可运行；不需要安装 Node.js，也没有本地端口。
+            - **Windows**：解压后双击 `MySSH.exe`
+            - **macOS**：解压后把 `MySSH.app` 拖进「应用程序」；未签名，首次打开需右键 →「打开」
+            - **Linux**：解压后 `./MySSH-electron/myssh.sh`
 
-            数据目录：`%APPDATA%\MySSH\data\`
-          files: dist/MySSH-electron.zip
+            不需要安装 Node.js，也没有本地端口。数据目录：Windows `%APPDATA%\MySSH\data\`，macOS `~/Library/Application Support/MySSH/data/`，Linux `~/.config/MySSH/data/`。
+          files: dist/${{ matrix.artifact }}
           generate_release_notes: true
