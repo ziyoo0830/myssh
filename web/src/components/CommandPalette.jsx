@@ -72,30 +72,11 @@ export default function CommandPalette() {
       run: () => runAction('quick-connect'),
     });
     push('会话', {
-      id: 'connect',
-      label: selectedSession ? `连接所选会话：${selectedSession.name || selectedSession.host}` : '连接所选会话',
-      icon: 'connect',
-      hint: selectedSession ? `${selectedSession.username}@${selectedSession.host}` : '先在会话管理器中选择',
-      run: () => {
-        const current = getState();
-        const session = current.selectedKind === 'session' ? findSession(current.selectedId) : null;
-        if (session) {
-          openSession({
-            ...session,
-            fontSize: session.fontSize || current.settings.fontSize,
-            colorScheme: session.colorScheme || current.settings.scheme,
-          });
-        } else {
-          runAction('quick-connect');
-        }
-      },
-    });
-    push('会话', {
       id: 'sftp',
       label: 'SFTP 文件传输',
       icon: 'sftp',
       keys: ['Ctrl', 'Shift', 'S'],
-      hint: s.sftp.open ? '隐藏面板' : '显示面板',
+      hint: pane && pane.sftp && pane.sftp.open ? '隐藏当前窗格的 SFTP' : '打开当前窗格的 SFTP',
       run: () => toggleSftp(),
     });
     push('会话', {
@@ -106,14 +87,6 @@ export default function CommandPalette() {
       run: () => runAction('properties'),
     });
 
-    push('操作', {
-      id: 'toggle-menu',
-      label: `菜单栏：${s.settings.menuCollapsed ? '展开' : '折叠'}`,
-      icon: 'menu',
-      keys: ['Ctrl', 'Shift', 'M'],
-      hint: s.settings.menuCollapsed ? '当前为紧凑命令栏' : '当前为完整菜单',
-      run: () => toggleMenuCollapsed(),
-    });
     push('操作', {
       id: 'toggle-theme',
       label: `外观：切换到${THEME_SHORT[THEME_NEXT[theme]] || '深色'}`,
@@ -160,7 +133,7 @@ export default function CommandPalette() {
       label: '关闭当前窗格',
       icon: 'close',
       keys: ['Ctrl', 'W'],
-      hint: tab && tab.panes.length > 1 ? `${tab.panes.length} 个窗格` : '关闭当前标签页',
+      hint: tab && tab.panes.length > 1 ? `共 ${tab.panes.length} 个窗格` : '只有 1 个窗格，将关闭整个标签页',
       disabled: !pane,
       run: () => closeActivePane(),
     });
@@ -192,20 +165,6 @@ export default function CommandPalette() {
     });
 
     push('代理', {
-      id: 'agent-center',
-      label: '代理中心',
-      icon: 'agent',
-      hint: '远程监控 AI 代理',
-      run: () => setSidePanel('agents'),
-    });
-    push('代理', {
-      id: 'pane-panel',
-      label: '窗格与代理状态',
-      icon: 'terminal',
-      hint: '查看所有窗格的代理状态',
-      run: () => setSidePanel('panes'),
-    });
-    push('代理', {
       id: 'known-hosts',
       label: '主机密钥管理器…',
       icon: 'key',
@@ -230,14 +189,14 @@ export default function CommandPalette() {
       id: 'help',
       label: '帮助…',
       icon: 'info',
-      hint: '停靠、连接、分屏、文件传输',
+      hint: '快捷键、连接、分屏与文件传输',
       run: () => runAction('dock-help'),
     });
     push('代理', {
       id: 'settings',
       label: '偏好设置…',
       icon: 'settings',
-      hint: '侧边栏与状态栏',
+      hint: '状态栏与主题',
       run: () => runAction('settings'),
     });
 
