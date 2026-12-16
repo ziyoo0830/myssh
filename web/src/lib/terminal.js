@@ -579,15 +579,7 @@ export class TerminalSession {
       this.info = this.connectionInfo();
       this.setStatus('connected');
       this._reconnectAttempts = 0;
-      this._startCommandSent = false;
-      // 会话自带启动命令时（比如接入 tmux 里的 hermes），连上后自动执行
-      if (this.session.startCommand && !this._startCommandSent) {
-        this._startCommandSent = true;
-        setTimeout(() => {
-          if (this.disposed) return;
-          this.send({ type: 'input', data: `${this.session.startCommand}\r` });
-        }, 600);
-      }
+      this.sendStartCommand();
     } else if (msg.status === 'connecting') {
       this.setStatus('connecting');
     } else if (msg.status === 'closed') {
@@ -602,6 +594,17 @@ export class TerminalSession {
     });
   }
 
+  /** 连上后执行会话自带的启动命令（例如 tmux attach hermes-x）。 */
+  sendStartCommand() {
+    this._startCommandSent = false;
+    if (!this.session.startCommand) return;
+    this._startCommandSent = true;
+    setTimeout(() => {
+      if (this.disposed) return;
+      this.send({ type: 'input', data: `${this.session.startCommand}\r` });
+    }, 600);
+  }
+
   handleStatus(msg) {
     if (msg.state === 'connecting') {
       this.setStatus('connecting');
@@ -609,6 +612,8 @@ export class TerminalSession {
       if (!this.connectedAt) this.connectedAt = Date.now();
       this.info = msg.info || this.connectionInfo(msg.auth);
       this.setStatus('connected');
+      this._reconnectAttempts = 0;
+      this.sendStartCommand();
       this._update({ info: this.info, connectedAt: this.connectedAt });
     } else if (msg.state === 'error') {
       this.setStatus('error');
