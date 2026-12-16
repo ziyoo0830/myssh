@@ -22,7 +22,7 @@ const PROBE_SCRIPT = [
   `echo ${MARK.sessions}`,
   'tmux ls -F "#{session_name}|#{session_attached}|#{session_activity}|#{session_created}" 2>/dev/null',
   `echo ${MARK.procs}`,
-  'ps -eo pid,etimes,args 2>/dev/null | grep -E "$BIN/(hermes|agent[0-9]+)" | grep -v grep',
+  'ps -eo pid,pcpu,etimes,args 2>/dev/null | grep -E "$BIN/(hermes|agent[0-9]+)" | grep -v grep',
   `echo ${MARK.preview}`,
   'tmux ls -F "#{session_name}" 2>/dev/null | grep "^hermes-" | while read -r s; do',
   '  echo "~~$s"',
@@ -116,10 +116,11 @@ export async function probeHermes(session) {
     .map((line) => {
       const parts = line.split(/\s+/);
       const pid = Number(parts[0]);
-      const etimes = Number(parts[1]);
-      const args = parts.slice(2).join(' ');
+      const cpu = Number(parts[1]) || 0;
+      const etimes = Number(parts[2]);
+      const args = parts.slice(3).join(' ');
       const m = args.match(/\/(hermes|agent[0-9]+)(?:\s|$)/);
-      return { pid, etimes, profile: m ? m[1] : '', args };
+      return { pid, cpu, etimes, profile: m ? m[1] : '', args };
     })
     .filter((p) => p.profile);
 
@@ -147,6 +148,7 @@ export async function probeHermes(session) {
       attached: Boolean(sess && sess.attached),
       pid: proc ? proc.pid : null,
       uptimeSeconds: proc ? proc.etimes : null,
+      cpu: proc ? proc.cpu : 0,
       state: sess ? guessState(lines, Boolean(proc)) : 'offline',
       preview: lines.filter((l) => l.trim()).slice(-6).join('\n'),
       lastActivity: sess ? sess.activity : null,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { activePane, closeDialog, openSession, toast, useApp } from '../../store.js';
+import { activePane, bindPaneSession, closeDialog, splitPane, toast, useApp } from '../../store.js';
 import DialogShell from './DialogShell.jsx';
 import Icon from '../Icon.jsx';
 
@@ -58,6 +58,8 @@ export default function HermesDialog({ dialog }) {
   const [loading, setLoading] = useState(false);
   const [unread, setUnread] = useState(() => new Set());
   const prevStates = useRef({});
+  /* 上一轮每个 agent 的画面，用来判断“有没有新输出” */
+  const prevPreview = useRef({});
 
   const close = () => closeDialog(dialog.id, true);
 
@@ -72,7 +74,16 @@ export default function HermesDialog({ dialog }) {
       const res = await fetch(`/api/hermes?host=${encodeURIComponent(host)}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || '探测失败');
-      setData(json);
+      // 服务端只给画面/进程，这里结合 CPU 与画面变化判断是否真的在干活
+      const refined = (json.agents || []).map((agent) => {
+        const before = prevPreview.current[agent.name];
+        const changed = before !== undefined && before !== agent.preview;
+        prevPreview.current[agent.name] = agent.preview;
+        if (agent.state === 'offline' || agent.state === 'errored' || agent.state === 'blocked') return agent;
+        const busy = Number(agent.cpu || 0) >= 1 || changed;
+        return { ...agent, state: busy ? 'working' : 'idle' };
+      });
+      setData({ ...json, agents: refined });
 
       // 状态跃迁检测：变成「等待输入 / 异常」时提醒并打上未读标记
       const agents = json.agents || [];
@@ -122,8 +133,14 @@ export default function HermesDialog({ dialog }) {
       return merged;
     });
     close();
-    openSession(session, { title: `hermes-${agent.name}` });
-    toast(`正在接入 hermes-${agent.name}`);
+    // 在当前标签页右侧开一个新窗格，而不是新标签页
+    const created = splitPane(pane.id, 'row', { empty: true });
+    if (!created) {
+      toast('窗格数量已达上限');
+      return;
+    }
+    bindPaneSession(created.id, session);
+    toast(`正在右侧窗格接入 hermes-${agent.name}`);
   };
 
   const agents = (data && data.agents) || [];

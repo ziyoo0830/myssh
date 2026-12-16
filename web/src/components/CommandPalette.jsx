@@ -52,7 +52,7 @@ export default function CommandPalette() {
       id: 'hermes-workspace',
       label: 'Hermes 工作区…',
       icon: 'agent',
-      hint: '查看并接入这台机器上的 hermes / agent2 / agent3…',
+      hint: '看每个 hermes/agentN 在干什么，并在右侧窗格接入',
       run: () => openDialog('hermes'),
     });
     push('会话', {
