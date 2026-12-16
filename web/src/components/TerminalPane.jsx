@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { TerminalSession } from '../lib/terminal.js';
 import {
   activatePane,
+  clearAgentNotice,
   closePane,
   confirm as confirmDialog,
   getState,
@@ -11,6 +12,7 @@ import {
   splitPane,
   toast,
   unregisterTerminal,
+  useApp,
   updatePane,
 } from '../store.js';
 import Icon from './Icon.jsx';
@@ -41,11 +43,20 @@ function openShell(kind) {
 }
 
 export default function TerminalPane({ tab, pane, active }) {
+  const app = useApp();
+  const notice = app.agentNotices ? app.agentNotices[pane.id] : null;
   const hostRef = useRef(null);
   const sessionRef = useRef(null);
   const activeRef = useRef(active);
   const findOpenRef = useRef(false);
   const [findOpen, setFindOpen] = useState(false);
+
+  /* 提示条 25 秒后自动消失，避免一直挡着终端 */
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => clearAgentNotice(pane.id), 25000);
+    return () => clearTimeout(timer);
+  }, [notice, pane.id]);
 
   useEffect(() => {
     activeRef.current = active;
@@ -177,6 +188,28 @@ export default function TerminalPane({ tab, pane, active }) {
       }}
     >
       <div className="term-host" ref={hostRef} />
+      {notice && (
+        <div className={`pane-notice ${notice.kind || 'finished'}`} role="status">
+          <Icon
+            name={notice.kind === 'errored' ? 'close' : notice.kind === 'blocked' ? 'warning' : 'check'}
+          />
+          <div className="pane-notice-body">
+            <div className="pane-notice-text">{notice.text}</div>
+            {notice.detail ? <div className="pane-notice-detail">{notice.detail}</div> : null}
+          </div>
+          <button
+            type="button"
+            className="pane-notice-close"
+            aria-label="关闭提示"
+            onClick={(event) => {
+              event.stopPropagation();
+              clearAgentNotice(pane.id);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
       {/* SFTP 面板挂在这个窗格上，大小和位置跟随窗格 */}
       {/* 每个窗格都渲染自己的 SFTP 面板，未打开时是 hidden，多个窗格可以同时用 */}
       <SftpPanel pane={pane} />

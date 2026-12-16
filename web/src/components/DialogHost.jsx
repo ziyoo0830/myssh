@@ -10,6 +10,7 @@ import AboutDialog from './dialogs/About.jsx';
 import ShortcutsDialog from './dialogs/Shortcuts.jsx';
 import SettingsDialog from './dialogs/Settings.jsx';
 import HermesDialog from './dialogs/Hermes.jsx';
+import AgentStatusDialog from './dialogs/AgentStatus.jsx';
 import DockHelpDialog from './dialogs/DockHelp.jsx';
 
 /*
@@ -60,8 +61,9 @@ export default function DialogHost() {
       case 'dock-help':
         items.push(<DockHelpDialog key={dialog.id} dialog={dialog} />);
         break;
+      case 'agents':
       case 'hermes':
-        items.push(<HermesDialog key={dialog.id} dialog={dialog} />);
+        items.push(<AgentStatusDialog key={dialog.id} dialog={dialog} />);
         break;
       case 'settings':
         items.push(<SettingsDialog key={dialog.id} dialog={dialog} />);

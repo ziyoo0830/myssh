@@ -18,7 +18,8 @@
     "test:panes": "node scripts/multi-pane-test.js",
     "test:real": "node scripts/real-test.js",
     "test:state": "node scripts/agent-state-test.js",
-    "test:hermes": "node scripts/hermes-events-test.js"
+    "test:hermes": "node scripts/hermes-events-test.js",
+    "test:notice": "node scripts/pane-notice-test.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",

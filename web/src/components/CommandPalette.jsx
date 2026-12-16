@@ -50,10 +50,10 @@ export default function CommandPalette() {
 
     push('会话', {
       id: 'hermes-workspace',
-      label: 'Hermes 工作区…',
+      label: 'Agent 状态…',
       icon: 'agent',
-      hint: '看每个 hermes/agentN 在干什么，并在右侧窗格接入',
-      run: () => openDialog('hermes'),
+      hint: '看所有 agent 在干什么，并在右侧窗格接入',
+      run: () => openDialog('agents'),
     });
     push('会话', {
       id: 'new-session',
@@ -164,35 +164,7 @@ export default function CommandPalette() {
       run: () => runAction('prev-tab'),
     });
 
-    push('代理', {
-      id: 'known-hosts',
-      label: '主机密钥管理器…',
-      icon: 'key',
-      hint: '已知主机指纹',
-      run: () => runAction('known-hosts'),
-    });
-    push('代理', {
-      id: 'shortcuts',
-      label: '键盘快捷键…',
-      icon: 'info',
-      hint: '查看全部快捷键',
-      run: () => runAction('shortcuts'),
-    });
-    push('代理', {
-      id: 'about',
-      label: '关于 MySSH…',
-      icon: 'app',
-      hint: '版本与说明',
-      run: () => runAction('about'),
-    });
-    push('代理', {
-      id: 'help',
-      label: '帮助…',
-      icon: 'info',
-      hint: '连接、分屏、文件传输与 Hermes 工作区',
-      run: () => runAction('dock-help'),
-    });
-    push('代理', {
+                    push('代理', {
       id: 'settings',
       label: '偏好设置…',
       icon: 'settings',

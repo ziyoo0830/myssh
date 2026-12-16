@@ -9,6 +9,7 @@ import DialogHost from './components/DialogHost.jsx';
 import ContextMenu from './components/ContextMenu.jsx';
 import ToastHost from './components/ToastHost.jsx';
 import { useShortcuts } from './lib/shortcuts.js';
+import { startAgentMonitor } from './lib/agent-monitor.js';
 // Loaded last so it can refine every component style below it.
 import './macos.css';
 import './crt.css';
@@ -46,6 +47,7 @@ export default function App() {
   useEffect(() => {
     init();
   }, []);
+  useEffect(() => startAgentMonitor(), []);
   useEffect(() => {
     const terminal = getTerminal();
     if (terminal) setTimeout(() => terminal.fit(), 20);

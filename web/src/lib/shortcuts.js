@@ -1,5 +1,13 @@
 import { useEffect } from 'react';
-import { getState, activateTab, activatePane, paneOrder, toggleCommand, toggleMenuCollapsed } from '../store.js';
+import {
+  getState,
+  activateTab,
+  activatePane,
+  openDialog,
+  paneOrder,
+  toggleCommand,
+  toggleMenuCollapsed,
+} from '../store.js';
 import { runAction } from './menu-actions.js';
 
 function isTypingTarget(target) {
@@ -34,7 +42,18 @@ export function handleShortcut(event) {
 
   if (ctrl && !event.altKey && event.code === 'KeyK') {
     event.preventDefault();
-    toggleCommand();
+    if (event.shiftKey) {
+      toggleCommand();
+      return;
+    }
+    /*
+     * Ctrl+K 直接弹 agent 状态面板：有已连接的会话就打开 Hermes 工作区，
+     * 没有连接时退回命令面板（否则用户什么也做不了）。
+     */
+    const tab = getState().tabs.find((t) => t.id === getState().activeTabId);
+    const pane = tab && tab.panes.find((p) => p.id === tab.activePaneId);
+    if (pane && pane.session && pane.status === 'connected') openDialog('agents');
+    else toggleCommand();
     return;
   }
   if (ctrl && event.shiftKey && event.code === 'KeyM') {

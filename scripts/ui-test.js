@@ -35,14 +35,16 @@ async function termText(page) {
   });
 }
 
-/** 左侧面板已没有菜单，命令统一从命令面板（Ctrl+K）触发。 */
+/** 左侧面板已没有菜单，命令统一从命令面板（Ctrl+Shift+K）触发。 */
 async function runCommand(page, text) {
   // 终端有焦点时先让它失焦，确保快捷键走全局处理
   await page.evaluate(() => {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   });
   await page.keyboard.down('Control');
+  await page.keyboard.down('Shift');
   await page.keyboard.press('KeyK');
+  await page.keyboard.up('Shift');
   await page.keyboard.up('Control');
   await page.waitForSelector('.cmdk input', { timeout: 5000 });
   await page.type('.cmdk input', text);

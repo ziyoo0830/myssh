@@ -116,6 +116,8 @@ let state = {
   dialogs: [],
   toasts: [],
   contextMenu: null,
+  /* 窗格内的 agent 提示条：paneId -> { kind, text, at } */
+  agentNotices: {},
   menuOpen: null,
   commandOpen: false,
   panelWidth: loadSettings().panelWidth || 260,
@@ -737,6 +739,52 @@ export function updatePane(paneId, patch) {
   state = { ...state, tabs: state.tabs.map((t) => (t.id === tab.id ? tab : t)) };
   emit();
   updateTitle();
+}
+
+/** 在某个窗格里弹一条 agent 提示（干完了 / 等你确认 / 出错）。 */
+export function showAgentNotice(paneId, notice) {
+  if (!paneId) return;
+  state = {
+    ...state,
+    agentNotices: { ...state.agentNotices, [paneId]: { ...notice, at: Date.now() } },
+  };
+  emit();
+}
+
+export function clearAgentNotice(paneId) {
+  if (!state.agentNotices[paneId]) return;
+  const next = { ...state.agentNotices };
+  delete next[paneId];
+  state = { ...state, agentNotices: next };
+  emit();
+}
+
+/** 找出所有跑着某个 tmux 会话的窗格。 */
+export function findPanesBySession(host, sessionName) {
+  const out = [];
+  for (const tab of state.tabs) {
+    for (const pane of tab.panes) {
+      const session = pane.session;
+      if (session && session.host === host && session.name === sessionName) out.push({ tab, pane });
+    }
+  }
+  return out;
+}
+
+/** 找出所有跑着某个 agent 的窗格（会话名形如 hermes-agent2）。 */
+export function findPanesByAgent(host, agentName) {
+  const target = `hermes-${agentName}`;
+  const out = [];
+  for (const tab of state.tabs) {
+    for (const pane of tab.panes) {
+      const session = pane.session;
+      if (!session) continue;
+      if (session.host !== host) continue;
+      if (session.name !== target) continue;
+      out.push({ tab, pane });
+    }
+  }
+  return out;
 }
 
 export function updateTab(id, patch) {
