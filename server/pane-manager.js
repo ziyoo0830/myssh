@@ -19,6 +19,8 @@ export const MAX_TOTAL_BUFFER_BYTES = 24 * 1024 * 1024;
 /** Hard cap on concurrently open (not yet closed) server panes. */
 export const MAX_PANES = 32;
 const MAX_SFTP_FILE = 64 * 1024 * 1024;
+/** 分块上传上下文：uploadId -> 写入流（避免整文件读进内存） */
+const openUploads = new Map();
 const panes = new Map();
 
 function storedCost(chunk) {
@@ -662,6 +664,54 @@ async function handleSftp(pane, msg) {
       case 'rename': {
         await call(sftp.rename.bind(sftp), String(msg.from || ''), String(msg.to || ''));
         pane.send({ ...base, ok: true, from: msg.from, to: msg.to });
+        break;
+      }
+      case 'read-chunk': {
+        const file = String(msg.path || '');
+        const start = Number(msg.offset) || 0;
+        const length = Math.max(1, Math.min(Number(msg.length) || 8 * 1024 * 1024, 32 * 1024 * 1024));
+        const parts = [];
+        let size = 0;
+        await new Promise((resolve, reject) => {
+          const stream = sftp.createReadStream(file, { start, end: start + length - 1 });
+          stream.on('data', (c) => { parts.push(c); size += c.length; });
+          stream.on('end', resolve);
+          stream.on('error', reject);
+        });
+        pane.send({ ...base, ok: true, offset: start, size, data: Buffer.concat(parts).toString('base64') });
+        break;
+      }
+      case 'write-open': {
+        const target = String(msg.path || '');
+        const uploadId = String(msg.uploadId || '');
+        if (!target || !uploadId) throw new Error('missing path or uploadId');
+        const stream = sftp.createWriteStream(target);
+        openUploads.set(uploadId, { stream, size: 0, path: target });
+        pane.send({ ...base, ok: true, uploadId });
+        break;
+      }
+      case 'write-chunk': {
+        const ctx = openUploads.get(String(msg.uploadId || ''));
+        if (!ctx) throw new Error('upload not open');
+        const buf = Buffer.from(String(msg.data || ''), 'base64');
+        await new Promise((resolve, reject) => {
+          ctx.stream.write(buf, (err) => (err ? reject(err) : resolve()));
+        });
+        ctx.size += buf.length;
+        pane.send({ ...base, ok: true, size: ctx.size });
+        break;
+      }
+      case 'write-close': {
+        const uploadId = String(msg.uploadId || '');
+        const ctx = openUploads.get(uploadId);
+        if (!ctx) throw new Error('upload not open');
+        await new Promise((resolve, reject) => {
+          ctx.stream.on('close', resolve);
+          ctx.stream.on('error', reject);
+          ctx.stream.end();
+        });
+        openUploads.delete(uploadId);
+        pane.send({ ...base, ok: true, path: ctx.path, size: ctx.size });
         break;
       }
       default:

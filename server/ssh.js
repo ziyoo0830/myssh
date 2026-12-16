@@ -7,6 +7,8 @@ import { buildAuth, verifyHostKey } from './ssh-auth.js';
 const { Client } = ssh2;
 
 const MAX_SFTP_FILE = 64 * 1024 * 1024;
+/** 分块上传上下文：uploadId -> 写入流（避免整文件读进内存） */
+const openUploads = new Map();
 const MAX_SFTP_ENTRIES = 5000;
 
 function clamp(value, lo, hi, dflt) {
@@ -341,7 +343,55 @@ export function attachSshSession(ws) {
           send({ ...base, ok: true, path: msg.path });
           break;
         }
-        default:
+        case 'read-chunk': {
+        const file = String(msg.path || '');
+        const start = Number(msg.offset) || 0;
+        const length = Math.max(1, Math.min(Number(msg.length) || 8 * 1024 * 1024, 32 * 1024 * 1024));
+        const parts = [];
+        let size = 0;
+        await new Promise((resolve, reject) => {
+          const stream = sftp.createReadStream(file, { start, end: start + length - 1 });
+          stream.on('data', (c) => { parts.push(c); size += c.length; });
+          stream.on('end', resolve);
+          stream.on('error', reject);
+        });
+        send({ ...base, ok: true, offset: start, size, data: Buffer.concat(parts).toString('base64') });
+        break;
+      }
+      case 'write-open': {
+        const target = String(msg.path || '');
+        const uploadId = String(msg.uploadId || '');
+        if (!target || !uploadId) throw new Error('missing path or uploadId');
+        const stream = sftp.createWriteStream(target);
+        openUploads.set(uploadId, { stream, size: 0, path: target });
+        send({ ...base, ok: true, uploadId });
+        break;
+      }
+      case 'write-chunk': {
+        const ctx = openUploads.get(String(msg.uploadId || ''));
+        if (!ctx) throw new Error('upload not open');
+        const buf = Buffer.from(String(msg.data || ''), 'base64');
+        await new Promise((resolve, reject) => {
+          ctx.stream.write(buf, (err) => (err ? reject(err) : resolve()));
+        });
+        ctx.size += buf.length;
+        send({ ...base, ok: true, size: ctx.size });
+        break;
+      }
+      case 'write-close': {
+        const uploadId = String(msg.uploadId || '');
+        const ctx = openUploads.get(uploadId);
+        if (!ctx) throw new Error('upload not open');
+        await new Promise((resolve, reject) => {
+          ctx.stream.on('close', resolve);
+          ctx.stream.on('error', reject);
+          ctx.stream.end();
+        });
+        openUploads.delete(uploadId);
+        send({ ...base, ok: true, path: ctx.path, size: ctx.size });
+        break;
+      }
+      default:
           throw new Error(`不支持的 SFTP 操作：${op}`);
       }
     } catch (err) {

@@ -68,6 +68,12 @@ export default function TerminalPane({ tab, pane, active }) {
         isActive: () => activeRef.current,
         onFindChange: (open) => setFindOpen(open),
       });
+
+      // Alt+数字 由 xterm 拦截后回调到这里：切到第 N 个窗格
+      session.onAltDigit = (n) => {
+        const target = paneOrder(tab)[n - 1];
+        if (target && target !== tab.activePaneId) activatePane(tab.id, target);
+      };
     } catch (err) {
       toast('终端初始化失败：' + (err && err.message ? err.message : err));
       return undefined;

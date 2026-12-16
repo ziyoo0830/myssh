@@ -116,25 +116,38 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
+/** 分块大小：8MB，保证大文件也能传，内存占用恒定 */
+const CHUNK = 8 * 1024 * 1024;
+
 export async function downloadEntry(entry) {
   const tab = activeTab();
-  if (!tab || !entry || entry.type === 'd') return;
+  if (!tab || !entry || entry.type === "d") return;
   const terminal = getTerminal(tab.id);
   if (!terminal) return;
+  const target = joinPath(sftpOf(tab).path, entry.name);
+  const total = Number(entry.size) || 0;
+  const parts = [];
   try {
-    const res = await terminal.sftpRequest('download', {
-      path: joinPath(getState().sftp.path, entry.name),
-    });
-    const blob = base64ToBlob(res.data);
+    let offset = 0;
+    for (;;) {
+      const res = await terminal.sftpRequest('read-chunk', { path: target, offset, length: CHUNK });
+      const size = (res && res.size) || 0;
+      if (!size) break;
+      parts.push(base64ToBlob(res.data));
+      offset += size;
+      if (total && offset >= total) break;
+      if (!total && size < CHUNK) break;
+    }
+    const blob = new Blob(parts, { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = res.name || entry.name;
+    a.download = entry.name;
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 8000);
-    toast(`已下载 ${res.name || entry.name}（${formatSize(res.size)}）`);
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    toast(`已下载 ${entry.name}（${formatSize(offset)}）`);
   } catch (err) {
     toast('下载失败：' + err.message);
   }
@@ -145,14 +158,23 @@ export async function uploadFile(file) {
   if (!tab || !file) return;
   const terminal = getTerminal(tab.id);
   if (!terminal) return;
+  const target = joinPath(sftpOf(tab).path, file.name);
+  const uploadId = `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   patchSftp({ status: `正在上传 ${file.name}…` });
   try {
-    const buffer = await file.arrayBuffer();
-    await terminal.sftpRequest('upload', {
-      path: joinPath(getState().sftp.path, file.name),
-      data: arrayBufferToBase64(buffer),
-    });
-    toast(`已上传 ${file.name}`);
+    await terminal.sftpRequest('write-open', { path: target, uploadId });
+    let offset = 0;
+    while (offset < file.size) {
+      const buf = await file.slice(offset, offset + CHUNK).arrayBuffer();
+      await terminal.sftpRequest('write-chunk', { uploadId, data: arrayBufferToBase64(buf) });
+      offset += buf.byteLength;
+      if (file.size > CHUNK * 2) {
+        patchSftp({ status: `正在上传 ${file.name}… ${Math.round((offset / file.size) * 100)}%` });
+      }
+    }
+    await terminal.sftpRequest('write-close', { uploadId });
+    patchSftp({ status: `已上传 ${file.name}` });
+    toast(`已上传 ${file.name}（${formatSize(file.size)}）`);
     await refreshSftp();
   } catch (err) {
     patchSftp({ status: '上传失败：' + err.message });

@@ -135,6 +135,18 @@ export class TerminalSession {
       rescaleOverlappingGlyphs: true,
     });
     this.term = term;
+    /*
+     * Alt+数字 在终端里等价于 ESC 前缀（readline 会显示 (arg: n)），
+     * 必须在 xterm 层拦掉：返回 false 表示不把这次按键发给远端。
+     */
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== 'keydown') return true;
+      if (!event.altKey || event.ctrlKey || event.metaKey) return true;
+      if (!/^Digit[1-9]$/.test(event.code)) return true;
+      const index = Number(event.code.slice(5));
+      if (typeof this.onAltDigit === 'function') this.onAltDigit(index);
+      return false;
+    });
 
     this.fitAddon = new FitAddon();
     this.searchAddon = new SearchAddon();
