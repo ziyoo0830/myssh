@@ -60,7 +60,7 @@ export default function CommandPalette() {
       label: '新建会话…',
       icon: 'newSession',
       keys: ['Ctrl', 'N'],
-      hint: '打开会话属性',
+      hint: '新建并保存一个 SSH 会话',
       run: () => runAction('new-session'),
     });
     push('会话', {
@@ -189,14 +189,14 @@ export default function CommandPalette() {
       id: 'help',
       label: '帮助…',
       icon: 'info',
-      hint: '快捷键、连接、分屏与文件传输',
+      hint: '连接、分屏、文件传输与 Hermes 工作区',
       run: () => runAction('dock-help'),
     });
     push('代理', {
       id: 'settings',
       label: '偏好设置…',
       icon: 'settings',
-      hint: '状态栏与主题',
+      hint: '状态栏开关与外观主题',
       run: () => runAction('settings'),
     });
 

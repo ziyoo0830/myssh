@@ -10,7 +10,7 @@ const THEMES = [
 ];
 
 /**
- * 偏好设置。状态栏默认不显示，这里可以随时打开；侧边栏同理。
+ * 偏好设置：状态栏开关与外观主题。
  * 每一项立即生效（写入 settings 并持久化），没有「确定 / 取消」的语义差异，
  * 所以底部只留一个「完成」。
  */
@@ -35,20 +35,7 @@ export default function SettingsDialog({ dialog }) {
     >
       <div className="settings-group">
         <div className="settings-group-title">界面</div>
-        <label className="settings-row" htmlFor="setShowSidebar">
-          <span className="settings-label">
-            显示侧边栏
-            <small>会话、菜单、工具、窗格与代理面板（Ctrl+B）</small>
-          </span>
-          <input
-            id="setShowSidebar"
-            type="checkbox"
-            className="settings-switch"
-            checked={Boolean(settings.showTree)}
-            onChange={(event) => patch({ showTree: event.target.checked })}
-          />
-        </label>
-        <label className="settings-row" htmlFor="setShowStatus">
+                <label className="settings-row" htmlFor="setShowStatus">
           <span className="settings-label">
             显示状态栏
             <small>底部的连接状态、终端尺寸与时间</small>
