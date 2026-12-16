@@ -1,0 +1,67 @@
+/**
+ * Agent 状态机测试：分类规则 + 跃迁事件。
+ * 运行：node scripts/agent-state-test.js
+ */
+import { classify, createTracker, formatAgo, STATE_LABEL } from '../web/src/lib/agent-state.js';
+
+let passed = 0;
+const fails = [];
+function check(name, actual, expected) {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected);
+  if (ok) passed += 1;
+  else fails.push(`${name}\n    期望 ${JSON.stringify(expected)}\n    实际 ${JSON.stringify(actual)}`);
+  console.log(`${ok ? '  ✓' : '  ✗'} ${name}`);
+}
+
+console.log('[1] 单次分类');
+check('没有 tmux 会话 → 未启动', classify({ running: false, preview: '' }).state, 'offline');
+check('Traceback → 异常', classify({ preview: 'Traceback (most recent call last):\n  File "x"', cpu: 3 }).state, 'errored');
+check('Error: → 异常', classify({ preview: 'Error: connect failed' }).state, 'errored');
+check('(y/n) → 等待输入', classify({ preview: 'Overwrite file? (y/n)' }).state, 'blocked');
+check('Continue? → 等待输入', classify({ preview: 'Continue? ' }).state, 'blocked');
+check('press enter → 等待输入', classify({ preview: 'Press Enter to continue' }).state, 'blocked');
+check('CPU 高 → 工作中', classify({ preview: 'thinking...', cpu: 12 }).state, 'working');
+check('有新输出 → 工作中', classify({ preview: 'building...', cpu: 0, changed: true }).state, 'working');
+check('esc to interrupt → 工作中', classify({ preview: '  esc to interrupt' }).state, 'working');
+check('停在 $ 提示符 → 空闲', classify({ preview: 'y3138@debian13:~$ ' }).state, 'idle');
+check('停在 ❯ 提示符 → 空闲', classify({ preview: '❯' }).state, 'idle');
+check('无新输出且非提示符 → 空闲', classify({ preview: 'some old output', cpu: 0 }).state, 'idle');
+check('状态文案齐全', Object.keys(STATE_LABEL).sort(), ['blocked', 'errored', 'idle', 'offline', 'working']);
+
+console.log('[2] 跃迁事件');
+const tracker = createTracker();
+const base = { running: true, cpu: 0 };
+
+let r = tracker.update([{ name: 'agent2', ...base, preview: 'y3138@x:~$ ' }]);
+check('首次轮询不产生事件', r.events.length, 0);
+check('初始状态为空闲', r.agents[0].state, 'idle');
+
+r = tracker.update([{ name: 'agent2', ...base, cpu: 9, preview: 'thinking...' }]);
+check('空闲 → 工作：触发 started', r.events.map((e) => e.kind), ['started']);
+
+r = tracker.update([{ name: 'agent2', ...base, cpu: 8, preview: 'still thinking...' }]);
+check('持续工作不重复触发', r.events.length, 0);
+
+r = tracker.update([{ name: 'agent2', ...base, preview: 'y3138@x:~$ ' }]);
+check('工作 → 空闲：触发 finished', r.events.map((e) => e.kind), ['finished']);
+
+r = tracker.update([{ name: 'agent2', ...base, preview: 'Overwrite? (y/n)' }]);
+check('空闲 → 等待：触发 blocked', r.events.map((e) => e.kind), ['blocked']);
+
+r = tracker.update([{ name: 'agent2', ...base, preview: 'Traceback (most recent call last):' }]);
+check('等待 → 异常：触发 errored', r.events.map((e) => e.kind), ['errored']);
+
+r = tracker.update([{ name: 'agent2', running: false, preview: '' }]);
+check('会话消失 → 未启动', r.agents[0].state, 'offline');
+
+console.log('[3] 相对时间');
+check('5 秒 → 刚刚', formatAgo(5000), '刚刚');
+check('90 秒 → 2 分钟前', formatAgo(90000), '2 分钟前');
+check('3 小时 → 3 小时前', formatAgo(3 * 3600 * 1000), '3 小时前');
+
+console.log(`\n${passed}/${passed + fails.length} 通过`);
+if (fails.length) {
+  console.log('\n失败项：');
+  fails.forEach((f) => console.log('  - ' + f));
+  process.exit(1);
+}

@@ -1296,3 +1296,26 @@ html[data-theme='dark'] {
   background: #ff453a;
   color: #fff;
 }
+
+/* Hermes 工作区：状态摘要与工作中呼吸点 */
+.hermes-summary {
+  flex: 1 1 auto;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.hermes-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #0a84ff;
+  animation: hermes-pulse 1.2s ease-in-out infinite;
+}
+@keyframes hermes-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+.hermes-state.errored { color: #ff453a; }
+.hermes-state.blocked { color: #ff9f0a; }
+.hermes-state.working { color: #0a84ff; }
+.hermes-state.idle { color: var(--text-2); }
+.hermes-state.offline { color: var(--text-3); }
