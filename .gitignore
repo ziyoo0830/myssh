@@ -1,0 +1,19 @@
+# 依赖
+node_modules/
+
+# 构建与运行产物
+dist/
+public/app/
+screenshots/
+data/
+*.zip
+*.log
+
+# 本地工具副本（npm 便携包）
+desktop-electron/.tools/
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

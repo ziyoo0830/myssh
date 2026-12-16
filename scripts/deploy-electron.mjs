@@ -1,0 +1,69 @@
+/**
+ * 把 dist/MySSH-electron 部署到工作区外的固定位置，并更新桌面快捷方式。
+ *
+ * 为什么要部署：这台机器上从 D:\deepseek-harness\... 里直接运行 Electron
+ * 会立刻崩溃（同一份二进制复制到 %LOCALAPPDATA% 下就正常），所以运行副本
+ * 放在 %LOCALAPPDATA%\MySSH-app。
+ *
+ * 用法：node scripts/deploy-electron.mjs [--no-shortcut]
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const SRC = path.join(ROOT, 'dist', 'MySSH-electron');
+const DEST = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'MySSH-app');
+const SKIP_SHORTCUT = process.argv.includes('--no-shortcut');
+
+function log(msg) {
+  console.log(`[deploy] ${msg}`);
+}
+
+if (!fs.existsSync(path.join(SRC, 'MySSH.exe'))) {
+  // dist 目录可能为了省空间被删掉了，直接现场打包一次
+  log('dist 不存在，先打包…');
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'build-electron.mjs')], { stdio: 'inherit' });
+}
+
+log(`source: ${SRC}`);
+log(`dest:   ${DEST}`);
+
+// 运行中的实例会锁住文件，先让它退出
+try {
+  execFileSync('taskkill', ['/IM', 'MySSH.exe', '/F'], { stdio: 'ignore' });
+} catch {
+  /* 没在跑 */
+}
+
+fs.rmSync(DEST, { recursive: true, force: true });
+fs.cpSync(SRC, DEST, { recursive: true });
+const files = fs.readdirSync(DEST, { withFileTypes: true }).length;
+log(`copied ${files} entries`);
+
+if (!SKIP_SHORTCUT) {
+  const desktop = path.join(os.homedir(), 'Desktop');
+  const lnk = path.join(desktop, 'MySSH.lnk');
+  // 直接指向 exe：部署目录已验证可以运行，避免 .cmd 的黑色控制台窗口
+  const target = path.join(DEST, 'MySSH.exe');
+  const ps = [
+    '$ws = New-Object -ComObject WScript.Shell',
+    `$s = $ws.CreateShortcut('${lnk}')`,
+    `$s.TargetPath = '${target}'`,
+    `$s.WorkingDirectory = '${DEST}'`,
+    `$s.IconLocation = '${path.join(DEST, 'MySSH.exe')},0'`,
+    "$s.Description = 'MySSH - SSH 终端'",
+    '$s.Save()',
+  ].join('; ');
+  try {
+    execFileSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'ignore' });
+    log(`shortcut: ${lnk} -> ${target}`);
+  } catch (err) {
+    log(`shortcut failed: ${err.message}`);
+  }
+}
+
+log('done');

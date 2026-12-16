@@ -1,0 +1,15 @@
+{
+  "name": "myssh-electron",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MySSH desktop shell (Electron) — SSH backend runs inside the main process",
+  "main": "main.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "electron .",
+    "build": "node ../scripts/build-electron.mjs"
+  },
+  "devDependencies": {
+    "electron": "^38.8.6"
+  }
+}
