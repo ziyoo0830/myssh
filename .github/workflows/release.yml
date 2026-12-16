@@ -1,0 +1,69 @@
+name: build-and-release
+
+# 打 tag（v1.0.0）自动构建并发布 Release；
+# 也可以在 Actions 页面点 "Run workflow" 手动指定版本号。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '版本号，例如 v1.0.0'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 安装 Electron 运行时
+        working-directory: desktop-electron
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建界面
+        run: node scripts/build-web.mjs
+
+      - name: 打包桌面版
+        run: node scripts/build-electron.mjs
+
+      - name: 冒烟测试
+        run: node scripts/smoke-test.js
+
+      - name: 压缩成品
+        shell: pwsh
+        run: Compress-Archive -Path dist/MySSH-electron -DestinationPath dist/MySSH-electron.zip -CompressionLevel Optimal
+
+      - name: 发布 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: MySSH ${{ github.event.inputs.tag || github.ref_name }}
+          body: |
+            MySSH ${{ github.event.inputs.tag || github.ref_name }}
+
+            解压后双击 `MySSH.exe` 即可运行；不需要安装 Node.js，也没有本地端口。
+
+            数据目录：`%APPDATA%\MySSH\data\`
+          files: dist/MySSH-electron.zip
+          generate_release_notes: true
