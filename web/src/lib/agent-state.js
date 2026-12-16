@@ -49,10 +49,19 @@ const BLOCKED_RE = [
 ];
 
 const WORKING_RE = [
-  /esc to interrupt/i,
-  /(⏳|✻|✽|✶|·{3,}|…{2,})/,
+  /[\u2800-\u28FF]/,                    // 盲文点阵转圈：hermes 干活时的 spinner
+  /(反思|思考|执行|运行|生成|分析)\.{2,}/,   // “反思...” 这类进行中文案
+  /输入以引导本轮/,                        // 干活时才有的输入提示
+  /\b(esc to interrupt|press esc to stop)\b/i,
+  /·\s*\d+s\s*─/,                       // 标题行里的计时
   /\b(thinking|working|running|processing|generating)\b/i,
   /(正在|执行中|思考中|运行中)/,
+];
+
+/** 明确的「回到输入状态」标志：看到它就直接判空闲（优先于任何工作信号） */
+const IDLE_RE = [
+  /❯\s*输入\s*\/\s*浏览命令/,              // hermes 的提示符
+  /❯\s*输入以引导本轮/,                      // 反例：这是干活中的提示
 ];
 
 /** shell / agent 提示符：以 $ # ❯ > 结尾，且整行很短 */
@@ -72,11 +81,13 @@ function lastNonEmptyLines(preview, n = 6) {
 }
 
 function tailIsPrompt(preview) {
-  const lines = lastNonEmptyLines(preview, 3);
+  const lines = lastNonEmptyLines(preview, 4);
   if (!lines.length) return false;
-  const last = lines[lines.length - 1];
-  if (last.length > 60) return false;
-  return PROMPT_RE.some((re) => re.test(last));
+  return lines.some((line) => {
+    // 干活中的“输入以引导本轮”不是提示符
+    if (/输入以引导本轮/.test(line)) return false;
+    return IDLE_RE.some((re) => re.test(line)) || PROMPT_RE.some((re) => re.test(line));
+  });
 }
 
 /**
@@ -98,8 +109,8 @@ export function classify(input) {
     return { state: 'blocked', reason: '等待确认' };
   }
 
-  // 3) 画面已经回到提示符：说明这一轮干完了（要排在“有新输出”前面，
-  //    否则从「工作中」切回提示符的那一次轮询会被判成仍在工作）
+  // 3) 画面已经回到输入状态：这一轮干完了。必须排在“有新输出”前面，
+  //    否则从工作中切回提示符的那次轮询会被判成仍在干活，永远等不到“完成”
   if (tailIsPrompt(preview)) return { state: 'idle', reason: '回到提示符' };
 
   // 4) 工作中：CPU 在跑，或有明确的进行中标记，或画面有变化

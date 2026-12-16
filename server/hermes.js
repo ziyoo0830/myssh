@@ -22,7 +22,7 @@ const PROBE_SCRIPT = [
   `echo ${MARK.sessions}`,
   'tmux ls -F "#{session_name}|#{session_attached}|#{session_activity}|#{session_created}" 2>/dev/null',
   `echo ${MARK.procs}`,
-  'ps -eo pid,pcpu,etimes,args 2>/dev/null | grep -E "$BIN/(hermes|agent[0-9]+)" | grep -v grep',
+  'ps -eo pid,pcpu,etimes,args 2>/dev/null | grep -E "hermes-agent/.hermes/bin/hermes|$BIN/(hermes|agent[0-9]+)" | grep -v grep',
   `echo ${MARK.preview}`,
   'tmux ls -F "#{session_name}" 2>/dev/null | grep "^hermes-" | while read -r s; do',
   '  echo "~~$s"',
@@ -119,8 +119,15 @@ export async function probeHermes(session) {
       const cpu = Number(parts[1]) || 0;
       const etimes = Number(parts[2]);
       const args = parts.slice(3).join(' ');
-      const m = args.match(/\/(hermes|agent[0-9]+)(?:\s|$)/);
-      return { pid, cpu, etimes, profile: m ? m[1] : '', args };
+      /*
+       * 两种起法都要认：
+       *   1) wrapper：tmux new -d -s hermes-agent2 /home/u/.local/bin/agent2
+       *   2) 真实进程：.../hermes-agent/.hermes/bin/hermes -p agent2 --cli ...
+       */
+      const byFlag = args.match(/-p\s+([A-Za-z0-9_-]+)/);
+      const byPath = args.match(/\/(hermes|agent[0-9]+)(?:\s|$)/);
+      const profile = byFlag ? byFlag[1] : byPath ? byPath[1] : '';
+      return { pid, cpu, etimes, profile, args };
     })
     .filter((p) => p.profile);
 
@@ -141,15 +148,17 @@ export async function probeHermes(session) {
     const sess = sessions.find((x) => x.name === tmuxName) || null;
     const proc = procs.find((x) => x.profile === name) || null;
     const lines = previews[tmuxName] || [];
+    const inTmux = Boolean(sess);
     return {
       name,
       tmuxSession: tmuxName,
-      running: Boolean(sess),
+      inTmux,
+      running: inTmux || Boolean(proc),
       attached: Boolean(sess && sess.attached),
       pid: proc ? proc.pid : null,
       uptimeSeconds: proc ? proc.etimes : null,
       cpu: proc ? proc.cpu : 0,
-      state: sess ? guessState(lines, Boolean(proc)) : 'offline',
+      state: sess ? guessState(lines, Boolean(proc)) : proc ? 'working' : 'offline',
       preview: lines.filter((l) => l.trim()).slice(-6).join('\n'),
       lastActivity: sess ? sess.activity : null,
     };

@@ -28,6 +28,26 @@ check('停在 ❯ 提示符 → 空闲', classify({ preview: '❯' }).state, 'id
 check('无新输出且非提示符 → 空闲', classify({ preview: 'some old output', cpu: 0 }).state, 'idle');
 check('状态文案齐全', Object.keys(STATE_LABEL).sort(), ['blocked', 'errored', 'idle', 'offline', 'working']);
 
+
+console.log('[1b] 真实 hermes 画面（2026-12-17 实测）');
+const HERMES_BUSY = [
+  '❯ Reply with exactly: OK',
+  '────────────────────────────────────────',
+  '── ⠦ ( ˘⌣˘)♡ 反思... · 2s ───────────────────────────── Reply with exactly: OK ─',
+  '☤ ❯ 输入以引导本轮 · Tab 排到之后',
+  ' ☤ sensenova-6.8-flash-lite · 上下文 -- · [░░░░░░░░░░] -- · 1m · ⏱ 1秒',
+].join('\n');
+const HERMES_IDLE = [
+  'OK',
+  '─ 9.0s · 7:27 AM',
+  '────────────────────────────── OK ─',
+  'agent2 ❯ 输入 / 浏览命令，或按 Ctrl+P 打开命令面板',
+  ' ☤ sensenova-6.8-flash-lite · 46.8K/262.1K · [██░░░░░░░░] 18% · ◷ 5.9s',
+].join('\n');
+check('真实画面：干活中（盲文转圈 + 反思）→ 工作中', classify({ preview: HERMES_BUSY, cpu: 0, changed: false }).state, 'working');
+check('真实画面：干完了（提示符 + 计时停住）→ 空闲', classify({ preview: HERMES_IDLE, cpu: 0, changed: true }).state, 'idle');
+check('干完那一刻即使画面有变化也要判空闲', classify({ preview: HERMES_IDLE, cpu: 0, changed: true }).state, 'idle');
+
 console.log('[2] 跃迁事件');
 const tracker = createTracker();
 const base = { running: true, cpu: 0 };
