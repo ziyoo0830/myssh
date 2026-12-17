@@ -13,7 +13,7 @@
  *   /ws, /ws/pane, /ws/agents -> IPC bridge to the same socket handlers
  */
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 
 const electron = require('electron');
@@ -36,7 +36,7 @@ if (!electron || typeof electron !== 'object' || typeof electron.app !== 'object
   process.exit(1);
 }
 
-const { app, BrowserWindow, protocol, ipcMain, shell, Menu, webContents, dialog, session } = electron;
+const { app, BrowserWindow, protocol, ipcMain, shell, Menu, webContents, dialog, session, clipboard } = electron;
 
 const protocolModule = require('./protocol.js');
 const { WsRegistry } = require('./ws-bridge.js');
@@ -366,6 +366,65 @@ function registerIpc() {
     }
     log(`pick-files -> ${files.map((f) => f.name).join(', ')}`);
     return files.length ? { ok: true, files } : { ok: false, error: 'unreadable' };
+  });
+
+  /*
+   * 智能粘贴（Ctrl+V）：
+   *   1) 剪贴板里是「资源管理器复制的文件」→ 返回文件路径列表，由渲染进程上传到 /tmp
+   *   2) 否则返回文字，由渲染进程决定直接粘贴还是存成 /tmp 下的文本文件
+   * Windows 的文件拖放列表只能从系统剪贴板取，网页 API 拿不到，所以走 PowerShell。
+   */
+  ipcMain.handle('myssh:clipboard', async () => {
+    const text = (clipboard.readText() || '').trim();
+    let paths = [];
+    if (process.platform === 'win32') {
+      try {
+        const out = execFileSync(
+          'powershell',
+          [
+            '-NoProfile',
+            '-STA',
+            '-Command',
+            'Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; [System.Windows.Forms.Clipboard]::GetFileDropList() | ForEach-Object { $_ }',
+          ],
+          { encoding: 'utf8', timeout: 6000, windowsHide: true }
+        );
+        paths = String(out)
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+      } catch (err) {
+        log(`clipboard files failed: ${err && err.message ? err.message : err}`);
+      }
+    }
+    const files = [];
+    for (const filePath of paths) {
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.isFile()) files.push({ path: filePath, name: path.basename(filePath), size: stat.size });
+      } catch {
+        /* 文件已经被删掉就跳过 */
+      }
+    }
+    // 复制文件时系统里也有路径文本，避免又粘一遍路径
+    return { text: files.length ? '' : text, files };
+  });
+
+  /* 分块读本地文件：大文件上传时渲染进程按 4MB 取，避免一次性读进内存 */
+  ipcMain.handle('myssh:read-file-chunk', async (_event, filePath, offset, length) => {
+    try {
+      const size = Math.max(1, Math.min(Number(length) || 4 * 1024 * 1024, 8 * 1024 * 1024));
+      const fd = fs.openSync(String(filePath), 'r');
+      try {
+        const buffer = Buffer.alloc(size);
+        const read = fs.readSync(fd, buffer, 0, size, Math.max(0, Number(offset) || 0));
+        return { ok: true, data: buffer.subarray(0, read).toString('base64'), read, eof: read < size };
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
   });
 
   ipcMain.handle('myssh:ws-open', async (event, url, id) => {

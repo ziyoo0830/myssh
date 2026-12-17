@@ -30,7 +30,7 @@
 
 **Hermes 工作区**
 
-`Ctrl+K` → **Hermes 工作区…**，管理远端多个 hermes agent：
+`Ctrl+K` → **Agent 状态**，管理远端所有 agent：
 
 - 自动发现 `~/.local/bin` 下的 `hermes`、`agentN`，后期新增 agent 无需改代码
 - 每个 agent 跑在 tmux 会话 `hermes-<name>` 里，**SSH 断开、关客户端都不影响它继续工作**
@@ -42,7 +42,7 @@
 
 - 无边框窗口，没有系统标题栏，整屏都给终端
 - 欢迎页：已保存会话列表 + 快速连接 / 新建会话 / 退出
-- 没有侧边栏，所有操作走 `Ctrl+K` 命令面板或右键菜单
+- 没有侧边栏：`Ctrl+K` 看 Agent 状态，其余操作走快捷键或终端右键菜单
 
 ---
 
@@ -92,7 +92,7 @@ node scripts/deploy-electron.mjs
 
 | 快捷键 | 作用 |
 | --- | --- |
-| `Ctrl+K` | 命令面板（搜索所有操作） |
+| `Ctrl+K` | Agent 状态面板（已连接时） |
 | `Ctrl+N` | 新建会话 |
 | `Alt+Q` | 快速连接 |
 | `Ctrl+S` | 保存会话列表 |
@@ -101,11 +101,13 @@ node scripts/deploy-electron.mjs
 | `Ctrl+1` … `Ctrl+9` | 跳到第 N 个标签页 |
 | **`Alt+1` … `Alt+9`** | **跳到第 N 个窗格**（从左到右、从上到下） |
 | `Ctrl+Shift+D` / `Ctrl+Shift+E` | 左右分屏 / 上下分屏 |
+| `Ctrl+V` | 智能粘贴：文件上传到 /tmp，大段文字存成 /tmp 下的 txt，普通文字直接粘贴 |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | 复制 / 粘贴 |
 | `Ctrl+F` | 在当前终端中查找 |
 | `Ctrl+Shift+S` | SFTP 面板 |
 | `Ctrl+Shift+L` | 开始 / 停止会话日志 |
 | `Ctrl+=` / `Ctrl+-` | 放大 / 缩小终端字体 |
+| `Ctrl+Shift+P` | 会话属性 |
 | `Ctrl+,` | 偏好设置 |
 | `F11` | 全屏 |
 
@@ -122,7 +124,7 @@ myssh/
 │  ├─ agents.js        代理远程探测与活动流解析
 │  └─ store.js         会话与 known_hosts 持久化
 ├─ web/src/            React 界面
-│  ├─ components/      终端、分屏、SFTP、命令面板、对话框…
+│  ├─ components/      终端、分屏、SFTP、对话框…
 │  └─ lib/             终端会话、快捷键、菜单动作、代理检测规则
 ├─ public/             index.html + vendor/zmodem.js
 └─ scripts/            构建、打包、部署、测试脚本

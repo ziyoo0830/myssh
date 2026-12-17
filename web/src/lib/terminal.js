@@ -11,6 +11,19 @@ const MIN_FONT = 8;
 const OSC_AUTHORITY_MS = 30000;
 const SFTP_TIMEOUT_MS = 30000;
 
+/* Ctrl+V 智能粘贴：超过这个规模就写到服务器 /tmp，而不是往终端里刷 */
+const LARGE_PASTE_CHARS = 3000;
+const LARGE_PASTE_LINES = 40;
+const CLIP_CHUNK = 4 * 1024 * 1024;
+
+function base64FromBytes(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
 function wsUrl() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${location.host}/ws/pane`;
@@ -1519,6 +1532,108 @@ export class TerminalSession {
     } catch {
       this._notify('粘贴失败：请允许浏览器访问剪贴板，或使用 Ctrl+Shift+V 授权');
     }
+  }
+
+  /*
+   * Ctrl+V 智能粘贴：
+   *   - 剪贴板是文件 → 上传到服务器 /tmp，并把远端路径打进终端
+   *   - 剪贴板是普通文字 → 直接粘贴
+   *   - 剪贴板是很长的文字 → 存成服务器 /tmp 下的 .txt，并提示路径（避免刷屏）
+   */
+  async smartPaste() {
+    const clip = typeof window !== 'undefined' ? window.__mysshClip : null;
+    if (!clip || !clip.active) {
+      await this.pasteClipboard();
+      return;
+    }
+    let data;
+    try {
+      data = await clip.read();
+    } catch {
+      await this.pasteClipboard();
+      return;
+    }
+    const files = (data && data.files) || [];
+    if (files.length) {
+      await this.uploadClipboardFiles(files);
+      return;
+    }
+    const text = (data && data.text) || '';
+    if (!text.trim()) return;
+    const lines = text.split('\n').length;
+    if (text.length > LARGE_PASTE_CHARS || lines > LARGE_PASTE_LINES) {
+      await this.saveClipboardText(text, lines);
+      return;
+    }
+    if (this.term && !this.disposed) this.term.paste(text);
+  }
+
+  async uploadClipboardFiles(files) {
+    const uploaded = [];
+    for (const file of files) {
+      try {
+        const target = await this.uploadLocalFileToTmp(file);
+        uploaded.push(target);
+        this._notify(`已上传 ${file.name} → ${target}`);
+      } catch (err) {
+        this._notify(`上传 ${file.name} 失败：${err.message}`);
+      }
+    }
+    if (!uploaded.length) return;
+    this.writeLine(`\x1b[36m[已上传到服务器] ${uploaded.join('  ')}\x1b[0m`);
+    if (this.term && !this.disposed) this.term.paste(uploaded.join(' '));
+  }
+
+  /** 把本地文件分块传到服务器 /tmp，返回远端路径 */
+  async uploadLocalFileToTmp(file) {
+    const clip = window.__mysshClip;
+    const listing = await this.sftpRequest('list', { path: '/tmp' }).catch(() => null);
+    const taken = new Set(((listing && listing.entries) || []).map((e) => e.name));
+    let target = `/tmp/${file.name}`;
+    let n = 1;
+    while (taken.has(target.slice(5))) target = `/tmp/${n++}-${file.name}`;
+
+    const uploadId = `clip_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    await this.sftpRequest('write-open', { path: target, uploadId });
+    try {
+      let offset = 0;
+      for (;;) {
+        const chunk = await clip.readChunk(file.path, offset, CLIP_CHUNK);
+        if (!chunk || !chunk.ok) throw new Error((chunk && chunk.error) || '读取本地文件失败');
+        if (chunk.read > 0) await this.sftpRequest('write-chunk', { uploadId, data: chunk.data });
+        offset += chunk.read;
+        if (chunk.eof || chunk.read === 0) break;
+      }
+      await this.sftpRequest('write-close', { uploadId });
+      return target;
+    } catch (err) {
+      await this.sftpRequest('write-close', { uploadId }).catch(() => {});
+      throw err;
+    }
+  }
+
+  /** 大段文字写成服务器 /tmp 下的 txt，只在终端里给出说明和路径 */
+  async saveClipboardText(text, lines) {
+    const name = `paste-${Date.now().toString(36)}.txt`;
+    const target = `/tmp/${name}`;
+    const uploadId = `paste_${Date.now().toString(36)}`;
+    const bytes = new TextEncoder().encode(text);
+    await this.sftpRequest('write-open', { path: target, uploadId });
+    try {
+      for (let i = 0; i < bytes.length; i += CLIP_CHUNK) {
+        const slice = bytes.subarray(i, i + CLIP_CHUNK);
+        await this.sftpRequest('write-chunk', { uploadId, data: base64FromBytes(slice) });
+      }
+      await this.sftpRequest('write-close', { uploadId });
+    } catch (err) {
+      await this.sftpRequest('write-close', { uploadId }).catch(() => {});
+      this._notify(`保存大段文字失败：${err.message}`);
+      return;
+    }
+    const note = `[已把 ${lines} 行文字保存到服务器 ${target}]`;
+    this.writeLine(`\x1b[36m${note}\x1b[0m`);
+    this._notify(`大段文字已保存到 ${target}`);
+    if (this.term && !this.disposed) this.term.paste(target);
   }
 
   selectAll() {

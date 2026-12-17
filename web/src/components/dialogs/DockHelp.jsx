@@ -30,7 +30,7 @@ const SECTIONS = [
   {
     title: 'Hermes 工作区',
     lines: [
-      '按 Ctrl+K 搜索「Hermes 工作区」，可以看到远端 hermes / agent2 / agent3… 的状态。',
+      '按 Ctrl+K 直接打开「Agent 状态」，可以看到远端 hermes / agent2 / agent3… 的状态。',
       '点「前台」会在当前标签页右侧开一个新窗格，自动 tmux attach 到对应会话。',
       'agent 跑在 tmux 里，关掉客户端或断开 SSH 都不会中断，下次接入还在原处。',
     ],
@@ -38,9 +38,9 @@ const SECTIONS = [
   {
     title: '界面与状态栏',
     lines: [
-      '状态栏默认不显示：Ctrl+K 搜索「偏好设置」，在里面打开。',
-      '外观可选 跟随系统 / 浅色 / 深色 / SecureCRT，Ctrl+K 搜索「外观」快速切换。',
-      '所有功能都在 Ctrl+K 命令面板里，输入关键词即可搜索。',
+      '状态栏默认不显示：在「偏好设置」里打开。',
+      '外观可选 跟随系统 / 浅色 / 深色 / SecureCRT，在「偏好设置」里切换。',
+      '没有侧边栏：常用操作走快捷键或终端里的右键菜单。',
     ],
   },
 ];

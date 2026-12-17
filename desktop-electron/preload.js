@@ -384,6 +384,17 @@
     pick: () => ipcRenderer.invoke('myssh:pick-files'),
   };
 
+  /*
+   * 智能粘贴：主进程能拿到「资源管理器里复制的文件」，渲染进程拿到路径后
+   * 走 SFTP 传到 /tmp。readChunk 用于大文件分块读取。
+   */
+  window.__mysshClip = {
+    active: true,
+    read: () => ipcRenderer.invoke('myssh:clipboard'),
+    readChunk: (filePath, offset, length) =>
+      ipcRenderer.invoke('myssh:read-file-chunk', filePath, offset, length),
+  };
+
   // Drop the ambient Node.js `require` the page could otherwise reach; the UI
   // does not need it and leaving it exposed widens the attack surface.
   try {

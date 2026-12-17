@@ -1,6 +1,5 @@
 import React, { useEffect } from 'react';
 import { useApp, init, getTerminal, applyTheme } from './store.js';
-import CommandPalette from './components/CommandPalette.jsx';
 import Workarea from './components/Workarea.jsx';
 import AgentDetail from './components/AgentDetail.jsx';
 import AgentAttention from './components/AgentAttention.jsx';
@@ -54,14 +53,13 @@ export default function App() {
   }, [s.activeTabId]);
   return (
     <div id="app" className={s.settings.menuCollapsed ? 'menubar-collapsed' : ''}>
-      {/* 会话面板已移除：打开会话用 Ctrl+K 命令面板或首页的会话列表 */}
+      {/* 会话面板已移除：打开会话用首页的会话列表 */}
       <main id="main">
         <Workarea />
         <AgentDetail />
       </main>
       {s.settings.showStatus && <StatusBar />}
       <DialogHost />
-      <CommandPalette />
       <AgentAttention />
       <ContextMenu />
       <ToastHost />

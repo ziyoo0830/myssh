@@ -35,21 +35,17 @@ async function termText(page) {
   });
 }
 
-/** 左侧面板已没有菜单，命令统一从命令面板（Ctrl+Shift+K）触发。 */
-async function runCommand(page, text) {
+/** 命令面板已移除：直接用快捷键打开对应对话框。 */
+async function pressKey(page, combo) {
   // 终端有焦点时先让它失焦，确保快捷键走全局处理
   await page.evaluate(() => {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   });
-  await page.keyboard.down('Control');
-  await page.keyboard.down('Shift');
-  await page.keyboard.press('KeyK');
-  await page.keyboard.up('Shift');
-  await page.keyboard.up('Control');
-  await page.waitForSelector('.cmdk input', { timeout: 5000 });
-  await page.type('.cmdk input', text);
-  await page.waitForSelector('.cmdk-item', { timeout: 5000 });
-  await page.keyboard.press('Enter');
+  const keys = combo.split('+');
+  const mods = keys.slice(0, -1);
+  for (const m of mods) await page.keyboard.down(m);
+  await page.keyboard.press(keys[keys.length - 1]);
+  for (const m of mods.reverse()) await page.keyboard.up(m);
 }
 
 async function main() {
@@ -90,8 +86,8 @@ async function main() {
   assert((await page.$$('#welcome .welcome-session')).length >= 1, '首页列出已保存的会话');
   assert(Boolean(await page.$('#welcome')), '欢迎页显示');
 
-  console.log('[2/7] 菜单 → 快速连接…');
-  await runCommand(page, '快速连接');
+  console.log('[2/7] 快捷键 → 快速连接…');
+  await pressKey(page, 'Alt+KeyQ');
   await page.waitForSelector('.overlay .dialog', { timeout: 5000 });
   await page.type('input[placeholder="192.168.1.10 或 example.com"]', '127.0.0.1');
   await page.type('input[placeholder="root"]', 'demo');
@@ -131,8 +127,8 @@ async function main() {
   await page.screenshot({ path: path.join(OUT_DIR, '03-command.png') });
 
   console.log('[4/7] 会话属性对话框…');
-  // 会话面板已移除：改走命令面板打开会话属性
-  await runCommand(page, '会话属性');
+  // 会话面板已移除：用 Ctrl+Shift+P 打开会话属性
+  await pressKey(page, 'Control+Shift+KeyP');
   await page.waitForSelector('.overlay .dialog', { timeout: 5000 });
   const tabs = await page.$$eval('.overlay .dialog .dlg-tab', (els) => els.map((e) => e.textContent.trim()));
   assert(tabs.includes('连接') && tabs.includes('终端'), '会话属性包含连接/终端等页签');

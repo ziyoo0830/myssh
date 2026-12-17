@@ -20,7 +20,6 @@ import {
   closeActivePane,
   setTheme,
   toggleMenuCollapsed,
-  setCommandOpen,
 } from '../store.js';
 import { toggleSftp } from './sftp.js';
 import { COLOR_SCHEMES } from './themes.js';
@@ -224,9 +223,6 @@ export function runAction(action) {
       break;
     case 'toggle-menu':
       toggleMenuCollapsed();
-      break;
-    case 'toggle-command':
-      setCommandOpen(true);
       break;
     case 'theme-light':
       setTheme('light');

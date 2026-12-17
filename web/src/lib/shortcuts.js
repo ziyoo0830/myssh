@@ -1,11 +1,11 @@
 import { useEffect } from 'react';
 import {
   getState,
+  getTerminal,
   activateTab,
   activatePane,
   openDialog,
   paneOrder,
-  toggleCommand,
   toggleMenuCollapsed,
 } from '../store.js';
 import { runAction } from './menu-actions.js';
@@ -21,7 +21,7 @@ function isTypingTarget(target) {
 /**
  * Global keyboard shortcuts, matching the pre-React app's keydown handler:
  * Ctrl+N / Alt+Q, Ctrl+W, Ctrl+Tab, Ctrl+1..9, Ctrl+Shift+C/V, Ctrl+F,
- * Ctrl+S, Ctrl+Shift+S/L, Ctrl+= / Ctrl+-, F11, plus Ctrl+K (command
+ * Ctrl+S, Ctrl+Shift+S/L, Ctrl+= / Ctrl+-, F11, plus Ctrl+K (agent status
  * palette) and Ctrl+Shift+M (collapse / expand the menu bar).
  *
  * Mounted once by <MenuBar />. Dispatches through runAction() so menu items,
@@ -29,8 +29,7 @@ function isTypingTarget(target) {
  */
 export function handleShortcut(event) {
   if (isTypingTarget(event.target)) return;
-  // The command palette owns its keys (Esc / Enter / arrows / Ctrl+K) while open.
-  if (getState().commandOpen) return;
+ 
 
   if (event.key === 'F11') {
     event.preventDefault();
@@ -42,18 +41,13 @@ export function handleShortcut(event) {
 
   if (ctrl && !event.altKey && event.code === 'KeyK') {
     event.preventDefault();
-    if (event.shiftKey) {
-      toggleCommand();
-      return;
-    }
     /*
-     * Ctrl+K 直接弹 agent 状态面板：有已连接的会话就打开 Hermes 工作区，
-     * 没有连接时退回命令面板（否则用户什么也做不了）。
+     * Ctrl+K 只负责 agent 状态：没有已连接的会话时什么都不做
+     * （命令面板已经移除，未连接时按 Ctrl+K 不应该弹出任何东西）。
      */
     const tab = getState().tabs.find((t) => t.id === getState().activeTabId);
     const pane = tab && tab.panes.find((p) => p.id === tab.activePaneId);
     if (pane && pane.session && pane.status === 'connected') openDialog('agents');
-    else toggleCommand();
     return;
   }
   if (ctrl && event.shiftKey && event.code === 'KeyM') {
@@ -65,6 +59,17 @@ export function handleShortcut(event) {
     event.preventDefault();
     runAction('copy');
     return;
+  }
+  // Ctrl+V：文件→上传 /tmp，大段文字→存 /tmp 文件，普通文字→直接粘贴
+  if (ctrl && !event.shiftKey && event.code === 'KeyV') {
+    // getTerminal() 不传参数时返回「当前窗格」的终端（terminals 按 paneId 存）
+    const terminal = getTerminal();
+    if (terminal) {
+      event.preventDefault();
+      event.stopPropagation();
+      terminal.smartPaste();
+      return;
+    }
   }
   if (ctrl && event.shiftKey && event.code === 'KeyV') {
     event.preventDefault();
@@ -116,6 +121,12 @@ export function handleShortcut(event) {
   if (ctrl && !event.shiftKey && event.code === 'KeyS') {
     event.preventDefault();
     runAction('save-sessions');
+    return;
+  }
+  // Ctrl+Shift+P：会话属性（命令面板移除后需要一个入口）
+  if (ctrl && event.shiftKey && event.code === 'KeyP') {
+    event.preventDefault();
+    runAction('properties');
     return;
   }
   if (event.altKey && !ctrl && event.code === 'KeyQ') {

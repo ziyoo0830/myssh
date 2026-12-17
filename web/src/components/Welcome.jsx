@@ -26,13 +26,13 @@ function quitApp() {
 const TIPS = [
   [['Ctrl', 'N'], '新建会话'],
   [['Alt', 'Q'], '快速连接'],
-  [['Ctrl', 'B'], '显示 / 隐藏侧边栏'],
-  [['Ctrl', 'K'], '命令面板'],
+  [['Ctrl', 'K'], 'Agent 状态'],
+  [['Ctrl', 'V'], '粘贴（文件自动上传到 /tmp）'],
+  [['Alt', '1-9'], '切换窗格'],
   [['Ctrl', 'Tab'], '切换标签页'],
-  [['Ctrl', 'Shift', 'C'], '复制'],
-  [['Ctrl', 'Shift', 'V'], '粘贴'],
   [['Ctrl', 'Shift', 'D'], '左右分屏'],
   [['Ctrl', 'F'], '查找'],
+  [['Ctrl', '滚轮'], '调整字号'],
   [['F11'], '全屏'],
 ];
 
@@ -43,7 +43,7 @@ const TIPS = [
 export default function Welcome({ onPick, onExit }) {
   const s = useApp();
   const sessions = (s.data && s.data.sessions) || [];
-  const shown = sessions.slice(0, 6);
+  const shown = sessions;
   return (
     <div id="welcome">
       <div className="welcome-card">
@@ -87,11 +87,6 @@ export default function Welcome({ onPick, onExit }) {
                   </li>
                 ))}
               </ul>
-              {sessions.length > shown.length && (
-                <div className="welcome-session-more">
-                   {`还有 ${sessions.length - shown.length} 个会话，按 Ctrl+K 搜索打开`}
-                </div>
-              )}
             </>
           ) : (
             <div className="welcome-session-empty">还没有保存的会话，点上面的「新建会话…」添加。</div>
