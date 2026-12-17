@@ -1455,3 +1455,20 @@ html[data-theme='dark'] {
 }
 .hermes-host:hover { color: var(--text-1); background: var(--panel-hover); }
 .hermes-host.active { background: #0a84ff; border-color: #0a84ff; color: #fff; }
+
+/* 标题栏右侧的窗口按钮：三个按钮贴在一起，靠右上角 */
+.overlay .dialog .dialog-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  margin-right: -6px;
+}
+.overlay .dialog .dialog-actions .dlg-win,
+.overlay .dialog .dialog-actions .dlg-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+.overlay .dialog .dialog-actions .dlg-win { font-size: 12px; }

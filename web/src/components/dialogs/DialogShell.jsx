@@ -83,37 +83,39 @@ export default function DialogShell({
     >
       <div className="dialog-title">
         <span className="dialog-title-text">{title}</span>
-        {resizable && (
-          <>
-            <button
-              type="button"
-              className="dlg-win"
-              title={mode === 'min' ? '还原' : '最小化'}
-              aria-label={mode === 'min' ? '还原' : '最小化'}
-              onClick={() => setMode(mode === 'min' ? 'normal' : 'min')}
-            >
-              {mode === 'min' ? '▣' : '—'}
-            </button>
-            <button
-              type="button"
-              className="dlg-win"
-              title={mode === 'max' ? '还原' : '最大化'}
-              aria-label={mode === 'max' ? '还原' : '最大化'}
-              onClick={() => setMode(mode === 'max' ? 'normal' : 'max')}
-            >
-              {mode === 'max' ? '❐' : '▢'}
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          className="dlg-close"
-          title="关闭"
-          aria-label="关闭"
-          onClick={() => closeRef.current(reasonRef.current)}
-        >
-          <Icon name="close" />
-        </button>
+        <div className="dialog-actions">
+          {resizable && (
+            <>
+              <button
+                type="button"
+                className="dlg-win"
+                title={mode === 'min' ? '还原' : '最小化'}
+                aria-label={mode === 'min' ? '还原' : '最小化'}
+                onClick={() => setMode(mode === 'min' ? 'normal' : 'min')}
+              >
+                {mode === 'min' ? '▣' : '—'}
+              </button>
+              <button
+                type="button"
+                className="dlg-win"
+                title={mode === 'max' ? '还原' : '最大化'}
+                aria-label={mode === 'max' ? '还原' : '最大化'}
+                onClick={() => setMode(mode === 'max' ? 'normal' : 'max')}
+              >
+                {mode === 'max' ? '❐' : '▢'}
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="dlg-close"
+            title="关闭"
+            aria-label="关闭"
+            onClick={() => closeRef.current(reasonRef.current)}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
       </div>
       {mode !== 'min' && <div className="dialog-body">{children}</div>}
       {mode !== 'min' && footer ? <div className="dialog-footer">{footer}</div> : null}
