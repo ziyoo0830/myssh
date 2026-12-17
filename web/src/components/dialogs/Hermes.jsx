@@ -60,7 +60,14 @@ export default function HermesDialog({ dialog }) {
     setError('');
     try {
       const res = await fetch(`/api/hermes?host=${encodeURIComponent(host)}`);
-      const json = await res.json();
+      // 接口可能返回非 JSON（例如桌面端后端没起来时的 503 文本），要给出可读的错误
+      const text = await res.text();
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new Error(`接口返回异常（HTTP ${res.status}）：${text.slice(0, 80)}`);
+      }
       if (!res.ok) throw new Error(json.error || '探测失败');
 
       const { agents, events } = tracker.current.update(json.agents || []);

@@ -39,8 +39,27 @@ try {
   /* 没在跑 */
 }
 
-fs.rmSync(DEST, { recursive: true, force: true });
-fs.cpSync(SRC, DEST, { recursive: true });
+/*
+ * Windows 下文件可能还被残留进程占用，删不掉就会导致“部署了但没生效”。
+ * 这里最多重试 10 次，每次间隔 500ms，并给出明确报错。
+ */
+function retry(label, fn, attempts = 10, delayMs = 500) {
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return fn();
+    } catch (err) {
+      if (i === attempts - 1) throw new Error(`${label} 失败（已重试 ${attempts} 次）：${err.message}`);
+      const until = Date.now() + delayMs;
+      while (Date.now() < until) {
+        /* 忙等：同步脚本，等文件锁释放 */
+      }
+    }
+  }
+  return undefined;
+}
+
+retry('删除旧部署目录', () => fs.rmSync(DEST, { recursive: true, force: true }));
+retry('复制新构建', () => fs.cpSync(SRC, DEST, { recursive: true }));
 const files = fs.readdirSync(DEST, { withFileTypes: true }).length;
 log(`copied ${files} entries`);
 

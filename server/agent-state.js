@@ -1,0 +1,191 @@
+/**
+ * Agent 活动状态判定。
+ *
+ * 思路参考 herdr2 / t3code 这类终端 agent 工作台：它们不靠单一正则，
+ * 而是把「终端画面 + 进程 CPU + 输出变化」三路信号合起来判断：
+ *
+ *   - 画面里出现明确的等待提问（y/n、approve、press enter） → 等待输入
+ *   - 画面出现 Traceback / Error / 退出码异常          → 异常
+ *   - CPU 占用 >= 阈值，或画面在两次轮询之间发生变化      → 工作中
+ *   - 画面停在 shell / agent 提示符且一段时间没有新输出   → 空闲（= 干完了）
+ *
+ * 状态只在真正发生跃迁时产生事件，用来触发提示与未读标记。
+ */
+
+export const STATE_LABEL = {
+  working: '工作中',
+  idle: '空闲',
+  blocked: '等待输入',
+  errored: '异常',
+  offline: '未启动',
+};
+
+export const STATE_ICON = {
+  working: 'bolt',
+  idle: 'monitor',
+  blocked: 'warning',
+  errored: 'close',
+  offline: 'info',
+};
+
+/** 需要人介入的状态：会打未读标记 + 弹通知 */
+export const ALERT_STATES = new Set(['blocked', 'errored', 'done']);
+
+const ERROR_RE = [
+  /Traceback \(most recent call last\)/i,
+  /\b(FATAL|Fatal error|Unhandled exception|panic:)\b/,
+  /\bError:\s*\S/,
+  /\bexit code [1-9]\d*\b/i,
+  /命令未找到|No such file or directory|Permission denied/i,
+];
+
+const BLOCKED_RE = [
+  /\(\s*[yn]\s*\/\s*[yn]\s*\)/i,
+  /\[\s*[yY]\s*\/\s*[nN]\s*\]/,
+  /(Do you want to|Would you like to|Shall I|Allow|Approve|Continue\?|Overwrite\?)/i,
+  /(继续|确认|是否)[^\n]{0,12}[?？]\s*$/,
+  /press\s+(any key|enter)/i,
+  /⏵⏵\s*accept edits/i,
+];
+
+const WORKING_RE = [
+  /[\u2800-\u28FF]/,                    // 盲文点阵转圈：hermes 干活时的 spinner
+  /(反思|思考|执行|运行|生成|分析)\.{2,}/,   // “反思...” 这类进行中文案
+  /输入以引导本轮/,                        // 干活时才有的输入提示
+  /\b(esc to interrupt|press esc to stop)\b/i,
+  /·\s*\d+s\s*─/,                       // 标题行里的计时
+  /\b(thinking|working|running|processing|generating)\b/i,
+  /(正在|执行中|思考中|运行中)/,
+];
+
+/** 明确的「回到输入状态」标志：看到它就直接判空闲（优先于任何工作信号） */
+const IDLE_RE = [
+  /❯\s*输入\s*\/\s*浏览命令/,              // hermes 的提示符
+  /❯\s*输入以引导本轮/,                      // 反例：这是干活中的提示
+];
+
+/** shell / agent 提示符：以 $ # ❯ > 结尾，且整行很短 */
+const PROMPT_RE = [
+  /^[\w.@:/~-]*[$#]\s*$/,
+  /^\s*[❯›>]\s*$/,
+  /^\s*⏵⏵.*$/,
+  /^\s*(hermes|agent\d*)\s*[>›]\s*$/i,
+];
+
+function lastNonEmptyLines(preview, n = 6) {
+  return String(preview || '')
+    .split('\n')
+    .map((l) => l.replace(/\s+$/, ''))
+    .filter((l) => l.length)
+    .slice(-n);
+}
+
+function tailIsPrompt(preview) {
+  const lines = lastNonEmptyLines(preview, 4);
+  if (!lines.length) return false;
+  return lines.some((line) => {
+    // 干活中的“输入以引导本轮”不是提示符
+    if (/输入以引导本轮/.test(line)) return false;
+    return IDLE_RE.some((re) => re.test(line)) || PROMPT_RE.some((re) => re.test(line));
+  });
+}
+
+/**
+ * 单次分类。返回 { state, reason }。
+ * @param {{preview:string, cpu:number, running:boolean, changed:boolean}} input
+ */
+export function classify(input) {
+  const { preview = '', cpu = 0, running = true, changed = false } = input || {};
+  if (!running) return { state: 'offline', reason: '没有 tmux 会话' };
+
+  const tail = lastNonEmptyLines(preview, 6).join('\n');
+  if (!tail.trim()) return { state: running ? 'idle' : 'offline', reason: '画面为空' };
+
+  // 1) 异常优先：明确的报错
+  if (ERROR_RE.some((re) => re.test(tail))) return { state: 'errored', reason: '画面出现报错' };
+
+  // 2) 等待输入：出现提问式提示
+  if (BLOCKED_RE.some((re) => re.test(tail)) && !WORKING_RE.some((re) => /esc to interrupt/i.test(tail))) {
+    return { state: 'blocked', reason: '等待确认' };
+  }
+
+  // 3) 画面已经回到输入状态：这一轮干完了。必须排在“有新输出”前面，
+  //    否则从工作中切回提示符的那次轮询会被判成仍在干活，永远等不到“完成”
+  if (tailIsPrompt(preview)) return { state: 'idle', reason: '回到提示符' };
+
+  // 4) 工作中：CPU 在跑，或有明确的进行中标记，或画面有变化
+  if (Number(cpu) >= 1) return { state: 'working', reason: '进程占用 CPU' };
+  if (WORKING_RE.some((re) => re.test(tail))) return { state: 'working', reason: '画面显示进行中' };
+  if (changed) return { state: 'working', reason: '有新输出' };
+
+  return { state: 'idle', reason: '没有新输出' };
+}
+
+/**
+ * 每个 agent 一个 tracker，负责：
+ *   - 记住上一次状态和画面，算出「有没有新输出」
+ *   - 把状态跃迁变成事件（started / finished / blocked / errored）
+ */
+export function createTracker() {
+  const entries = new Map();
+
+  return {
+    /** 更新并返回带状态与事件的结果 */
+    update(agents, now = Date.now()) {
+      const events = [];
+      const result = (agents || []).map((agent) => {
+        const prev = entries.get(agent.name) || null;
+        const changed = prev ? prev.preview !== agent.preview : false;
+        const { state, reason } = classify({
+          preview: agent.preview,
+          cpu: agent.cpu,
+          running: agent.running,
+          changed,
+        });
+
+        const before = prev ? prev.state : null;
+        const entry = prev || { state, since: now, preview: agent.preview };
+        if (state !== entry.state) {
+          entry.state = state;
+          entry.since = now;
+        }
+        entry.preview = agent.preview;
+        entries.set(agent.name, entry);
+        if (before && before !== state) {
+          if (state === 'working') events.push({ name: agent.name, kind: 'started', state, reason });
+          else if (state === 'idle' && before === 'working') events.push({ name: agent.name, kind: 'finished', state, reason });
+          else if (state === 'blocked') events.push({ name: agent.name, kind: 'blocked', state, reason });
+          else if (state === 'errored') events.push({ name: agent.name, kind: 'errored', state, reason });
+        }
+
+        return {
+          ...agent,
+          state,
+          reason,
+          changed,
+          since: entry.since,
+          elapsed: now - entry.since,
+        };
+      });
+      return { agents: result, events };
+    },
+
+    /** 只读快照（用于渲染时间等） */
+    snapshot() {
+      return entries;
+    },
+  };
+}
+
+/** 相对时间：刚刚 / 3 分钟前 / 2 小时前 */
+export function formatAgo(ms) {
+  const n = Math.max(0, Number(ms) || 0);
+  if (n < 15000) return '刚刚';
+  const s = Math.round(n / 1000);
+  if (s < 60) return `${s} 秒前`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} 分钟前`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} 小时前`;
+  return `${Math.round(h / 24)} 天前`;
+}

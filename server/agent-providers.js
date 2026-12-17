@@ -14,7 +14,7 @@
  *   - previews：每个 tmux 会话最近若干行画面（session -> string）
  */
 import { Client } from 'ssh2';
-import { classify } from '../web/src/lib/agent-state.js';
+import { classify } from './agent-state.js';
 
 const MARK = {
   profiles: '@@PROFILES',
