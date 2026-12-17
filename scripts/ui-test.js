@@ -78,6 +78,10 @@ async function main() {
   });
 
   console.log('[1/7] 加载 React 界面…');
+  // 关掉首次「开启桌面通知」引导，避免弹窗挡住测试
+  await page.evaluateOnNewDocument(() => {
+    try { localStorage.setItem('myssh.agentIntroShown', '1'); } catch { /* ignore */ }
+  });
   await page.goto(`http://127.0.0.1:${APP_PORT}/`, { waitUntil: 'networkidle0' });
   // 左侧是一列到底的功能面板：会话 / 菜单 / 工具 / 窗格 / 代理 同层平铺
   // 左侧会话面板已移除：首页直接列出已保存的会话

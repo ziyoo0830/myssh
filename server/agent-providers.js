@@ -333,3 +333,14 @@ export async function scanAgents(session) {
   }
   return { providers: used, agents, sessions: ctx.sessions, raw: ctx.raw };
 }
+
+/**
+ * 停掉一个 agent 的 tmux 会话（等价于 tmux kill-session -t <name>）。
+ * 只允许合法的会话名，避免拼进 shell。
+ */
+export async function stopAgent(session, tmuxSession) {
+  const name = String(tmuxSession || '');
+  if (!/^[A-Za-z0-9._:-]+$/.test(name)) throw new Error('会话名不合法');
+  const out = await execOnce(session, `tmux kill-session -t '${name}' 2>&1 || true`);
+  return { ok: true, session: name, output: out.trim() };
+}

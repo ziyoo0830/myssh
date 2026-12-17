@@ -12,6 +12,7 @@ import SettingsDialog from './dialogs/Settings.jsx';
 import HermesDialog from './dialogs/Hermes.jsx';
 import AgentStatusDialog from './dialogs/AgentStatus.jsx';
 import DockHelpDialog from './dialogs/DockHelp.jsx';
+import NotifyIntroDialog from './dialogs/NotifyIntro.jsx';
 
 /*
  * DialogHost renders the dialog stack held in `state.dialogs`.
@@ -64,6 +65,9 @@ export default function DialogHost() {
       case 'agents':
       case 'hermes':
         items.push(<AgentStatusDialog key={dialog.id} dialog={dialog} />);
+        break;
+      case 'notify-intro':
+        items.push(<NotifyIntroDialog key={dialog.id} dialog={dialog} />);
         break;
       case 'settings':
         items.push(<SettingsDialog key={dialog.id} dialog={dialog} />);

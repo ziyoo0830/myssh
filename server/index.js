@@ -6,7 +6,7 @@ import { WebSocketServer } from 'ws';
 import { attachSshSession } from './ssh.js';
 import { attachAgentSocket } from './agents.js';
 import { probeHermes } from './hermes.js';
-import { scanAgents } from './agent-providers.js';
+import { scanAgents, stopAgent } from './agent-providers.js';
 import {
   handlePaneSocket,
   listPanes,
@@ -164,6 +164,25 @@ export async function handleApi(req, res, pathname, url) {
       return sendJson(res, 200, result);
     } catch (err) {
       return sendJson(res, 502, { error: (err && err.message) || '探测失败' });
+    }
+  }
+  // 停掉某个 agent 的 tmux 会话（面板上的「停止」按钮）
+  if (pathname === '/api/agents/stop') {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+    let payload = {};
+    try {
+      payload = JSON.parse((await readBody(req)) || '{}');
+    } catch {
+      return sendJson(res, 400, { error: '请求格式不正确' });
+    }
+    const data = loadSessions();
+    const target = (data.sessions || []).find((s) => s.host === payload.host || s.id === payload.host);
+    if (!target) return sendJson(res, 404, { error: '找不到这个主机的会话' });
+    try {
+      const result = await stopAgent(target, payload.session);
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 502, { error: (err && err.message) || '停止失败' });
     }
   }
   // Agent 状态扫描：Hermes + 其它终端 CLI agent（提供方见 server/agent-providers.js）

@@ -52,6 +52,10 @@ async function main() {
   await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DOWNLOADS });
 
   console.log('[1/6] 加载界面并找到真实会话…');
+  // 关掉首次「开启桌面通知」引导，避免弹窗挡住测试
+  await page.evaluateOnNewDocument(() => {
+    try { localStorage.setItem('myssh.agentIntroShown', '1'); } catch { /* ignore */ }
+  });
   await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'networkidle0' });
   await page.waitForSelector('#welcome .welcome-session', { timeout: 15000 });
   const rows = await page.evaluate(() =>

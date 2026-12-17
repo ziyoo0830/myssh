@@ -86,6 +86,7 @@ p.on('request', (req) => {
   return req.continue();
 });
 
+await p.evaluateOnNewDocument(() => { try { localStorage.setItem('myssh.agentIntroShown', '1'); } catch { /* ignore */ } });
 await p.goto('http://127.0.0.1:53073/', { waitUntil: 'networkidle0' });
 await p.waitForSelector('#welcome .welcome-session');
 await p.evaluate(() => document.querySelector('#welcome .welcome-session').click());

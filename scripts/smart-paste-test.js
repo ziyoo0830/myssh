@@ -41,6 +41,10 @@ await page.setViewport({ width: 1100, height: 780 });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 
+  // 关掉首次「开启桌面通知」引导，避免弹窗挡住测试
+  await page.evaluateOnNewDocument(() => {
+    try { localStorage.setItem('myssh.agentIntroShown', '1'); } catch { /* ignore */ }
+  });
 await page.goto(`http://127.0.0.1:${APP_PORT}/`, { waitUntil: 'networkidle0' });
 await page.waitForSelector('#welcome .welcome-session');
 await page.evaluate(() => document.querySelector('#welcome .welcome-session').click());

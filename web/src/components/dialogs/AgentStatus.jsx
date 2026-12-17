@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { activePane, bindPaneSession, closeDialog, splitPane, toast, useApp } from '../../store.js';
+import {
+  activePane,
+  bindPaneSession,
+  closeDialog,
+  confirm as confirmDialog,
+  splitPane,
+  toast,
+  useApp,
+} from '../../store.js';
 import DialogShell from './DialogShell.jsx';
 import Icon from '../Icon.jsx';
 import { createTracker, formatAgo, STATE_ICON, STATE_LABEL } from '../../lib/agent-state.js';
@@ -59,6 +67,10 @@ export default function AgentStatusDialog({ dialog }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [unread, setUnread] = useState(() => new Set());
+  const [notifyState, setNotifyState] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.Notification !== 'function') return 'unsupported';
+    return window.Notification.permission;
+  });
   const tracker = useRef(null);
   if (!tracker.current) tracker.current = createTracker();
 
@@ -146,6 +158,37 @@ export default function AgentStatusDialog({ dialog }) {
     toast(`正在右侧窗格接入 ${agent.label || agent.name}`);
   };
 
+  /** 停掉一个 agent：远端执行 tmux kill-session */
+  const stop = async (agent) => {
+    const label = agent.label || agent.name;
+    const yes = await confirmDialog({
+      title: `停止 ${label}？`,
+      message: `会在服务器上执行 tmux kill-session -t ${agent.tmuxSession}。agent 里没保存的进度会丢失。`,
+      okLabel: '停止',
+      danger: true,
+    });
+    if (!yes) return;
+    try {
+      const res = await fetch('/api/agents/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ host, session: agent.tmuxSession }),
+      });
+      const text = await res.text();
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new Error(`接口返回异常（HTTP ${res.status}）：${text.slice(0, 80)}`);
+      }
+      if (!res.ok) throw new Error(json.error || '停止失败');
+      toast(`已停止 ${label}`);
+      await load();
+    } catch (err) {
+      toast(`停止失败：${err.message}`);
+    }
+  };
+
   const agents = (data && data.agents) || [];
   const busy = agents.filter((a) => a.state === 'working').length;
   const waiting = agents.filter((a) => a.state === 'blocked' || a.state === 'errored').length;
@@ -174,6 +217,27 @@ export default function AgentStatusDialog({ dialog }) {
       }
     >
       {error && <div className="hermes-error">{error}</div>}
+      {!error && notifyState !== 'granted' && (
+        <div className="hermes-notify-tip">
+          <span>桌面通知没开：agent 干完或等你确认时，切走窗口就收不到提醒。</span>
+          <button
+            type="button"
+            className="btn"
+            onClick={async () => {
+              if (typeof window === 'undefined' || typeof window.Notification !== 'function') {
+                toast('当前环境不支持桌面通知');
+                return;
+              }
+              const result = await window.Notification.requestPermission();
+              setNotifyState(result);
+              if (result === 'granted') toast('桌面通知已开启');
+              else toast('没有获得通知权限，可以在系统设置里手动允许');
+            }}
+          >
+            开启通知
+          </button>
+        </div>
+      )}
       {!error && !agents.length && !loading && (
         <div className="hermes-empty">这台主机上没有发现正在运行的 agent</div>
       )}
@@ -197,6 +261,11 @@ export default function AgentStatusDialog({ dialog }) {
                 <button type="button" className="btn" onClick={() => attach(agent)} disabled={!agent.tmuxSession}>
                   前台
                 </button>
+                {agent.running && agent.tmuxSession && (
+                  <button type="button" className="btn" onClick={() => stop(agent)} title="结束这个 tmux 会话">
+                    停止
+                  </button>
+                )}
               </span>
             </div>
             {agent.preview && <pre className="hermes-preview">{agent.preview}</pre>}

@@ -29,6 +29,10 @@ page.on('console', (m) => {
   if (m.type() === 'error') errs.push(m.text());
 });
 
+  // 关掉首次「开启桌面通知」引导，避免弹窗挡住测试
+  await page.evaluateOnNewDocument(() => {
+    try { localStorage.setItem('myssh.agentIntroShown', '1'); } catch { /* ignore */ }
+  });
 await page.goto('http://127.0.0.1:52979/', { waitUntil: 'networkidle0' });
 // 会话面板已移除：从首页的已保存会话列表里打开
 await page.waitForSelector('#welcome .welcome-session', { timeout: 15000 });
