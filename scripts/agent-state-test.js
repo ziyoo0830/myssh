@@ -2,7 +2,7 @@
  * Agent 状态机测试：分类规则 + 跃迁事件。
  * 运行：node scripts/agent-state-test.js
  */
-import { classify, createTracker, formatAgo, STATE_LABEL } from '../web/src/lib/agent-state.js';
+import { classify, createTracker, extractQuestion, formatAgo, STATE_LABEL } from '../web/src/lib/agent-state.js';
 
 let passed = 0;
 const fails = [];
@@ -67,6 +67,20 @@ const HERMES_WORKING = [
 ].join('\n');
 check('确认框 → 等待输入（不能被转圈误判成工作中）', classify({ preview: HERMES_ASK, cpu: 0.2, changed: true }).state, 'blocked');
 check('普通干活画面 → 工作中', classify({ preview: HERMES_WORKING, cpu: 0.2, changed: true }).state, 'working');
+
+
+console.log('[1d] 真实 hermes Clarify 提问（2026-12-17 实测）');
+const HERMES_CLARIFY = [
+  '❯ 请执行 touch /tmp/myssh-panel-ok，执行前先问我确认。',
+  '? 澄清：确认执行 \`touch /tmp/myssh-panel-ok\` 吗？（在 /tmp 下创建一个空的标记文件 myssh-panel-ok） → 确认，执行 (Recommended)',
+  '❓ Clarify 确认执行 \`touch /tmp/myssh-panel-ok\` 吗？  165.5s',
+  '── ⠇ ◉_◉ 斟酌... · 4m · ↓ 167 tok ──────────────────',
+  ' ☤ sensenova-6.8-flash-lite · 49.4K/262.1K · 19%',
+].join('\n');
+check('Clarify 提问 → 等待输入', classify({ preview: HERMES_CLARIFY, cpu: 0, changed: false }).state, 'blocked');
+const q = extractQuestion(HERMES_CLARIFY);
+check('问题摘要不含状态栏', !/sensenova|上下文|斟酌/.test(q), true);
+check('问题摘要包含关键内容', q.includes('myssh-panel-ok'), true);
 
 console.log('[2] 跃迁事件');
 const tracker = createTracker();

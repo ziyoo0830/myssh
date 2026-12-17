@@ -1383,3 +1383,65 @@ html[data-theme='dark'] {
   font-size: 11.5px;
 }
 .hermes-notify-tip span { flex: 1 1 auto; }
+
+/* Agent 面板：分组、问题摘要、审批按钮、发消息 */
+.hermes-group { margin-bottom: 12px; }
+.hermes-group-head {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  background: transparent; border: 0; padding: 4px 2px; cursor: pointer;
+  color: var(--text-2); font-size: 11.5px; text-align: left;
+}
+.hermes-group-title { font-weight: 600; letter-spacing: 0.3px; }
+.hermes-group-count {
+  min-width: 18px; text-align: center; padding: 0 5px; border-radius: 9px;
+  background: var(--panel-hover); color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.hermes-group.needs .hermes-group-title { color: #ff453a; }
+.hermes-group.needs .hermes-group-count { background: #ff453a; color: #fff; }
+.hermes-group-hint { color: var(--text-3); font-size: 10.5px; }
+.hermes-group-toggle { margin-left: auto; color: var(--text-3); }
+.hermes-question {
+  margin: 6px 0 0 26px; padding: 6px 9px; border-radius: 7px;
+  background: rgba(255, 69, 58, 0.1); border-left: 3px solid #ff453a;
+  font-size: 11.5px; color: var(--text-1); word-break: break-all;
+}
+.hermes-choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 26px; }
+.hermes-compose { margin: 8px 0 0 26px; display: flex; flex-direction: column; gap: 6px; }
+.hermes-compose textarea {
+  width: 100%; resize: vertical; min-height: 46px; padding: 7px 9px;
+  border-radius: 7px; border: 1px solid var(--hairline); background: var(--panel);
+  color: var(--text-1); font-size: 12px; font-family: inherit;
+}
+.hermes-compose-actions { display: flex; gap: 6px; }
+.hermes-field { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-2); }
+.hermes-field span { flex: 0 0 60px; }
+.hermes-field input[type="text"], .hermes-field select {
+  flex: 1 1 auto; padding: 5px 8px; border-radius: 6px;
+  border: 1px solid var(--hairline); background: var(--panel); color: var(--text-1); font-size: 12px;
+}
+.hermes-check { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); }
+
+/* 弹窗标题栏的最小化 / 最大化按钮 */
+.overlay .dialog .dlg-win {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.overlay .dialog .dlg-win:hover { color: var(--text); background: var(--panel-hover); }
+.overlay .dialog .dlg-win:active { background: var(--control-bg-hover); }
+
+/* 最大化：铺满窗口，内容区自己滚动 */
+.overlay .dialog.dialog--max { border-radius: 10px; max-height: none; }
+.overlay .dialog.dialog--min { height: auto; }
+.overlay .dialog.dialog--min .dialog-title { height: 42px; }
+.overlay .dialog.dialog--max .dialog-body { padding: 14px 16px 8px; }

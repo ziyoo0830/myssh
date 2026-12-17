@@ -14,7 +14,7 @@
  *   - previews：每个 tmux 会话最近若干行画面（session -> string）
  */
 import { Client } from 'ssh2';
-import { classify } from './agent-state.js';
+import { classify, extractChoices, extractQuestion } from './agent-state.js';
 
 const MARK = {
   profiles: '@@PROFILES',
@@ -258,6 +258,7 @@ export const PROVIDERS = [
         const live = ctx.cpuByPid && ctx.cpuByPid.totalByProfile ? ctx.cpuByPid.totalByProfile[name] : undefined;
         const cpu = live !== undefined ? live : proc ? proc.cpu : 0;
         const verdict = running ? stateOf(preview, cpu, true) : { state: 'offline', reason: '没有进程也没有 tmux 会话' };
+        const blocked = verdict.state === 'blocked';
         return {
           id: `hermes:${name}`,
           provider: 'hermes',
@@ -273,6 +274,8 @@ export const PROVIDERS = [
           uptimeSeconds: proc ? proc.etimes : null,
           state: verdict.state,
           reason: verdict.reason,
+          question: blocked ? extractQuestion(preview) : '',
+          choices: blocked ? extractChoices(preview) : [],
           preview,
           lastActivity: sess ? sess.activity : null,
         };
@@ -343,4 +346,75 @@ export async function stopAgent(session, tmuxSession) {
   if (!/^[A-Za-z0-9._:-]+$/.test(name)) throw new Error('会话名不合法');
   const out = await execOnce(session, `tmux kill-session -t '${name}' 2>&1 || true`);
   return { ok: true, session: name, output: out.trim() };
+}
+
+/** tmux 里发一段字面文本（-l 保证特殊字符不被当按键解释） */
+function sendKeysCmd(tmuxSession, text) {
+  const escaped = JSON.stringify(String(text));
+  return `tmux send-keys -t '${tmuxSession}' -l ${escaped}`;
+}
+
+/**
+ * 给 agent 追加指令。
+ * steer=true 时先打断当前轮次（Esc），再投递 —— 对应 herdr2 的 `--steer`。
+ */
+export async function sendToAgent(session, tmuxSession, text, options = {}) {
+  const name = String(tmuxSession || '');
+  if (!/^[A-Za-z0-9._:-]+$/.test(name)) throw new Error('会话名不合法');
+  const body = String(text || '').trim();
+  if (!body) throw new Error('消息不能为空');
+  const steps = [];
+  if (options.steer) {
+    steps.push(`tmux send-keys -t '${name}' Escape`);
+    steps.push('sleep 0.4');
+  }
+  steps.push(sendKeysCmd(name, body));
+  steps.push('sleep 0.3');
+  steps.push(`tmux send-keys -t '${name}' Enter`);
+  await execOnce(session, steps.join('; '));
+  return { ok: true, session: name, steer: Boolean(options.steer) };
+}
+
+/**
+ * 在确认框里选一项（一键审批）。
+ * 用方向键把光标挪到目标项再回车，比直接发数字更稳。
+ */
+export async function answerAgent(session, tmuxSession, options = {}) {
+  const name = String(tmuxSession || '');
+  if (!/^[A-Za-z0-9._:-]+$/.test(name)) throw new Error('会话名不合法');
+  const target = Number(options.index);
+  const current = Number(options.current) || 1;
+  if (!Number.isFinite(target) || target < 1 || target > 9) throw new Error('选项序号不合法');
+  const steps = [];
+  const delta = target - current;
+  const key = delta > 0 ? 'Down' : 'Up';
+  for (let i = 0; i < Math.abs(delta); i += 1) steps.push(`tmux send-keys -t '${name}' ${key}`);
+  if (steps.length) steps.push('sleep 0.2');
+  steps.push(`tmux send-keys -t '${name}' Enter`);
+  await execOnce(session, steps.join('; '));
+  return { ok: true, session: name, index: target };
+}
+
+/** 启动一个新的 agent（可选工作目录 / 权限模式 / git worktree） */
+export async function launchAgent(session, options = {}) {
+  const agent = String(options.agent || '').replace(/[^A-Za-z0-9_-]/g, '');
+  if (!agent) throw new Error('agent 名称不合法');
+  const tmuxSession = `hermes-${agent}`;
+  const flags = [];
+  const mode = String(options.permissionMode || 'default');
+  if (mode === 'yolo') flags.push('--yolo');
+  else if (mode === 'checkpoints') flags.push('--checkpoints');
+  if (options.worktree) flags.push('--worktree');
+  const cwd = String(options.cwd || '').trim();
+  const dirArg = cwd ? ` -c ${JSON.stringify(cwd)}` : '';
+  const cmd = `"$HOME/.local/bin/${agent}"${flags.length ? ' ' + flags.join(' ') : ''}`;
+  const script = [
+    `tmux kill-session -t '${tmuxSession}' 2>/dev/null || true`,
+    `tmux new -d -s '${tmuxSession}'${dirArg} ${JSON.stringify(cmd)} 2>&1 || true`,
+    'sleep 1',
+    `tmux has-session -t '${tmuxSession}' 2>/dev/null && echo STARTED || echo FAILED`,
+  ].join('; ');
+  const out = await execOnce(session, script);
+  if (!out.includes('STARTED')) throw new Error('启动失败：' + out.trim().slice(0, 120));
+  return { ok: true, session: tmuxSession, flags, cwd: cwd || null };
 }

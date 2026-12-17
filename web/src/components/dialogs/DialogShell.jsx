@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
 
 /*
@@ -12,6 +12,8 @@ import Icon from '../Icon.jsx';
  *    dialogs do not pass it and therefore ignore backdrop clicks.
  *  - When `onSubmit` is supplied the dialog body lives in a <form>, so Enter
  *    in a single-line input submits it.
+ *  - With `resizable` the title bar gets 最小化 / 最大化 buttons so a dense
+ *    panel can be collapsed to its title or blown up to fill the window.
  */
 const depthStack = [];
 
@@ -24,8 +26,11 @@ export default function DialogShell({
   onSubmit,
   footer,
   children,
+  resizable = false,
 }) {
   const depth = useRef(0);
+  /* 'normal' | 'min'（只留标题栏）| 'max'（铺满窗口） */
+  const [mode, setMode] = useState('normal');
 
   // The close callback may be recreated on every render; keep the latest one
   // reachable from the stable document-level listener.
@@ -64,15 +69,42 @@ export default function DialogShell({
     if (typeof backdropRef.current === 'function') backdropRef.current();
   };
 
+  const style =
+    mode === 'max'
+      ? { width: 'calc(100vw - 32px)', maxWidth: 'calc(100vw - 32px)', height: 'calc(100vh - 32px)' }
+      : { width, maxWidth: '94vw' };
+
   const body = (
     <div
-      className="dialog sheet"
+      className={`dialog sheet dialog--${mode}`}
       role="dialog"
       aria-label={title}
-      style={{ width, maxWidth: '94vw' }}
+      style={style}
     >
       <div className="dialog-title">
         <span className="dialog-title-text">{title}</span>
+        {resizable && (
+          <>
+            <button
+              type="button"
+              className="dlg-win"
+              title={mode === 'min' ? '还原' : '最小化'}
+              aria-label={mode === 'min' ? '还原' : '最小化'}
+              onClick={() => setMode(mode === 'min' ? 'normal' : 'min')}
+            >
+              {mode === 'min' ? '▣' : '—'}
+            </button>
+            <button
+              type="button"
+              className="dlg-win"
+              title={mode === 'max' ? '还原' : '最大化'}
+              aria-label={mode === 'max' ? '还原' : '最大化'}
+              onClick={() => setMode(mode === 'max' ? 'normal' : 'max')}
+            >
+              {mode === 'max' ? '❐' : '▢'}
+            </button>
+          </>
+        )}
         <button
           type="button"
           className="dlg-close"
@@ -83,8 +115,8 @@ export default function DialogShell({
           <Icon name="close" />
         </button>
       </div>
-      <div className="dialog-body">{children}</div>
-      {footer ? <div className="dialog-footer">{footer}</div> : null}
+      {mode !== 'min' && <div className="dialog-body">{children}</div>}
+      {mode !== 'min' && footer ? <div className="dialog-footer">{footer}</div> : null}
     </div>
   );
 

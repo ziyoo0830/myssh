@@ -48,6 +48,9 @@ const BLOCKED_RE = [
   /⏵⏵\s*accept edits/i,
   // hermes 的确认框（实测）：▸ 确认执行吗？/ 1. 确认执行 / ↑/↓ 选择 / Tab 下一个问题
   /确认执行吗/,
+  // hermes 的澄清提问（实测）：? 澄清：… / ❓ Clarify …
+  /❓\s*Clarify/,
+  /澄清[：:]/,
   /^\s*[?？]\s*❯/m,
   /↑\s*\/\s*↓\s*选择/,
   /Tab\s*下一个问题/,
@@ -182,6 +185,82 @@ export function createTracker() {
       return entries;
     },
   };
+}
+
+/** 去掉 TUI 的边框、转圈和提示符号，留出正文 */
+function cleanBox(line) {
+  return String(line || '')
+    .replace(/^[\s│╭╮╰╯├┤┌┐└┘─┬┴┼]+/, '')
+    .replace(/[\s│╭╮╰╯├┤┌┐└┘─┬┴┼]+$/, '')
+    .replace(/^[\u2800-\u28FF]\s*/, '')
+    .replace(/^[?？❓▸❯›⏵]\s*/, '')
+    .trim();
+}
+
+/**
+ * 从 blocked 画面里提炼「它在问什么」，给面板一行摘要用。
+ *
+ * hermes 实测有两种形态：
+ *   1) 编号确认框：`▸ 确认执行吗？将运行：…` + `❯ 1. 确认执行`
+ *   2) 澄清提问：  `? 澄清：确认执行 … 吗？ → 确认，执行` + `❓ Clarify …`
+ * 画面底部还有状态栏（`☤ … 上下文 …`），必须剔掉，否则摘要会混进乱码。
+ */
+function isChrome(text) {
+  if (!text) return true;
+  if (/^[\u2800-\u28FF]/.test(text)) return true; // 盲文点阵转圈
+  if (/^[☤✻✽✶◉⏲⏱]/.test(text)) return true;
+  if (/^─{3,}/.test(text)) return true;
+  if (/输入以引导本轮|Tab\s*排到之后|上下文 --|sensenova|flash-lite/i.test(text)) return true;
+  if (/^↑\s*\/\s*↓|Tab\s*下一个问题/.test(text)) return true;
+  return false;
+}
+
+export function extractQuestion(preview) {
+  const lines = String(preview || '').split('\n');
+  const start = lines.findIndex((l) =>
+    /❓|澄清[：:]|确认执行吗|Do you want|Would you like|Continue\?/i.test(l)
+  );
+  if (start < 0) return '';
+  const parts = [];
+  for (let i = start; i < lines.length && i < start + 10; i += 1) {
+    let text = cleanBox(lines[i]);
+    if (isChrome(text)) {
+      // 已经在收集了才遇到状态栏 → 问题到此结束
+      if (parts.length) break;
+      continue;
+    }
+    // 选项列表开始就不要了
+    if (/^\d+\.\s/.test(text)) break;
+    text = text
+      .replace(/^[?？]\s*澄清[：:]\s*/, '')
+      .replace(/^❓\s*Clarify\s*/, '')
+      .replace(/\s+\d+(\.\d+)?s\s*$/, '') // 去掉尾部计时
+      .trim();
+    if (!text) continue;
+    parts.push(text);
+    if (parts.join(' ').length > 140) break;
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').slice(0, 160);
+}
+
+/**
+ * 从 blocked 画面里解析选项列表，用于「一键审批」按钮。
+ * 例：[{ index: 1, label: '确认执行', selected: true }, { index: 2, label: '取消', selected: false }]
+ */
+export function extractChoices(preview) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of String(preview || '').split('\n')) {
+    const m = raw.match(/([❯›>]?)\s*(\d+)\.\s+(.+?)\s*$/);
+    if (!m) continue;
+    const index = Number(m[2]);
+    if (!Number.isFinite(index) || index < 1 || index > 9 || seen.has(index)) continue;
+    const label = m[3].replace(/[│|]+\s*$/, '').replace(/\(Recommended\)/i, '').trim();
+    if (!label) continue;
+    seen.add(index);
+    out.push({ index, label: label.slice(0, 40), selected: m[1] === '❯' || m[1] === '›' || m[1] === '>' });
+  }
+  return out.sort((a, b) => a.index - b.index);
 }
 
 /** 相对时间：刚刚 / 3 分钟前 / 2 小时前 */

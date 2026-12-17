@@ -118,6 +118,8 @@ let state = {
   contextMenu: null,
   /* 窗格内的 agent 提示条：paneId -> { kind, text, at } */
   agentNotices: {},
+  /* 后台监控汇总：需要介入 / 正在干活 的数量，用于标题栏计数 */
+  agentSummary: { needs: 0, working: 0 },
   menuOpen: null,
   commandOpen: false,
   panelWidth: loadSettings().panelWidth || 260,
@@ -199,7 +201,25 @@ function updateTitle() {
       if (pane.agent && (pane.agent.state === 'blocked' || pane.agent.state === 'done')) attention += 1;
     }
   }
+  // 后台监控汇总的「需要你」数量也算进去，取较大值避免重复计数
+  const needs = (state.agentSummary && state.agentSummary.needs) || 0;
+  if (needs > attention) attention = needs;
   document.title = attention ? `(${attention}) MySSH` : 'MySSH';
+}
+
+/** 后台监控把汇总写回来（用于标题栏计数） */
+export function setAgentSummary(summary) {
+  const next = { needs: 0, working: 0, ...(summary || {}) };
+  if (
+    state.agentSummary &&
+    state.agentSummary.needs === next.needs &&
+    state.agentSummary.working === next.working
+  ) {
+    return;
+  }
+  state = { ...state, agentSummary: next };
+  emit();
+  updateTitle();
 }
 
 export function persistSettings() {

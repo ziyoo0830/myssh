@@ -88,6 +88,7 @@ await page.evaluate(() => document.querySelector('#welcome .welcome-session').cl
 await page.waitForSelector('.pane .xterm-screen', { timeout: 20000 });
 
 const seen = new Set();
+const titles = [];
 for (let i = 0; i < 45; i += 1) {
   await sleep(1200);
   const toast = await page.evaluate(() => {
@@ -95,6 +96,7 @@ for (let i = 0; i < 45; i += 1) {
     return el && el.classList.contains('show') ? el.textContent.trim() : '';
   });
   if (toast) seen.add(toast);
+  titles.push(await page.title());
 }
 
 const all = [...seen].join(' | ');
@@ -102,6 +104,9 @@ console.log('出现过的提示:', JSON.stringify([...seen]));
 check('汇报「在等你确认」', all.includes('在等你确认'));
 check('汇报「干完了」', all.includes('干完了'));
 check('没有误报「出错了」', !all.includes('出错了'));
+const counted = titles.find((x) => /^\(\d+\) MySSH$/.test(x)) || titles[0];
+check('标题栏显示待介入数量', /^\(\d+\) MySSH$/.test(counted), counted);
+
 check('全程无页面错误', errors.length === 0, errors.slice(0, 1).join(''));
 
 console.log(`\n${passed}/${passed + fails.length} 通过`);

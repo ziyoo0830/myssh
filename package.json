@@ -21,7 +21,8 @@
     "test:hermes": "node scripts/hermes-events-test.js",
     "test:notice": "node scripts/pane-notice-test.js",
     "test:paste": "node scripts/smart-paste-test.js",
-    "test:report": "node scripts/agent-report-test.js"
+    "test:report": "node scripts/agent-report-test.js",
+    "test:panel": "node scripts/agent-panel-test.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",
