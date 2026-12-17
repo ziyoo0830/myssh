@@ -31,15 +31,13 @@ const AGENT_ICON = {
   unknown: 'info',
 };
 
-/** TUI 状态行用英文单词，和 tmux 状态栏一致 */
+/** TUI 下右上角用英文单词，和终端/tmux 一致 */
 const STATE_WORD = {
   working: 'working',
   idle: 'idle',
   blocked: 'blocked',
   done: 'done',
   error: 'error',
-  connecting: 'connecting',
-  offline: 'offline',
   unknown: 'unknown',
 };
 
@@ -50,6 +48,7 @@ function formatElapsed(ms) {
   if (minutes < 60) return `${minutes}m`;
   return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
 }
+
 import { runAction } from '../lib/menu-actions.js';
 
 /** 桌面版可以开一个本地控制台窗口；浏览器里给出提示。 */
@@ -73,7 +72,7 @@ export default function TerminalPane({ tab, pane, active }) {
   const isTui = Boolean(app.settings && app.settings.theme === 'tui');
   const [now, setNow] = useState(() => Date.now());
 
-  /* TUI 状态行里的 working 3m 要每秒刷新 */
+  /* TUI 下右上角显示状态时长（idle 8s），每秒刷新 */
   useEffect(() => {
     if (!isTui) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -188,22 +187,6 @@ export default function TerminalPane({ tab, pane, active }) {
   const hostLabel = sessionInfo.username
     ? `${sessionInfo.username}@${sessionInfo.host}`
     : String(pane.name || '').replace(/\s+—.*$/, '');
-  /* TUI 状态行： [agent 名] working 3m */
-  const paneAgent = pane.agent || null;
-  const paneState =
-    pane.status === 'connected'
-      ? paneAgent && paneAgent.state
-        ? paneAgent.state
-        : busy
-          ? 'working'
-          : 'idle'
-      : pane.status === 'connecting'
-        ? 'connecting'
-        : 'offline';
-  const stateWord = STATE_WORD[paneState] || paneState;
-  const stateSince = (paneAgent && paneAgent.since) || pane.connectedAt;
-  const stateElapsed = stateSince ? formatElapsed(now - stateSince) : '';
-  const barName = (paneAgent && paneAgent.label) || sessionInfo.name || hostLabel;
   return (
     <div
       className={`pane${active ? ' focused' : ''}${pane.sftp && pane.sftp.open ? ' sftp-open' : ''}`}
@@ -238,15 +221,6 @@ export default function TerminalPane({ tab, pane, active }) {
         );
       }}
     >
-      {isTui && (
-        <div className="pane-tui-bar">
-          <span className="pane-tui-name">[{barName}]</span>
-          <span className={`pane-tui-state ${paneState}`}>
-            {stateWord}
-            {stateElapsed ? ` ${stateElapsed}` : ''}
-          </span>
-        </div>
-      )}
       <div className="term-host" ref={hostRef} />
       {notice && (
         <div className={`pane-notice ${notice.kind || 'finished'}`} role="status">
@@ -292,10 +266,25 @@ export default function TerminalPane({ tab, pane, active }) {
           const state = agentState && agentState !== 'idle' ? agentState : busy ? 'working' : 'idle';
           const who = pane.agent && pane.agent.label ? `${pane.agent.label}：` : '';
           const text = STATE_LABEL[state] || state;
+          /*
+           * TUI：状态文字 + 时长直接写在右上角这行里（不再单独占一行）；
+           * 其它皮肤保持只有图标，省空间。
+           */
+          const since = (pane.agent && pane.agent.since) || pane.connectedAt;
+          const elapsed = isTui && since ? formatElapsed(now - since) : '';
+          const word = STATE_WORD[state] || state;
           return (
-            <span className={`pane-agent ${state}`} title={who + text} aria-label={text}>
-              <Icon name={AGENT_ICON[state] || 'info'} />
-            </span>
+            <>
+              <span className={`pane-agent ${state}`} title={who + text} aria-label={text}>
+                <Icon name={AGENT_ICON[state] || 'info'} />
+              </span>
+              {isTui ? (
+                <span className={`pane-agent-time ${state}`} title={who + text}>
+                  {word}
+                  {elapsed ? ` ${elapsed}` : ''}
+                </span>
+              ) : null}
+            </>
           );
         })()}
         <span className="pane-action-sep" aria-hidden="true" />

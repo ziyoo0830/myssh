@@ -233,13 +233,13 @@ try {
   check('偏好设置里能切到 TUI 皮肤', themeSwitched === 'tui', String(themeSwitched));
   await sleep(700);
   const tuiBars = await page.evaluate(() => document.querySelectorAll('.pane-tui-bar').length);
-  check('TUI 皮肤下窗格出现状态行', tuiBars > 0, String(tuiBars));
-  /* 状态行内容形如 [y3138@...] idle 12s */
+  check('TUI 不再额外占一行状态栏', tuiBars === 0, String(tuiBars));
+  /* 状态 + 时长并进右上角：idle 12s */
   const barText = await page.evaluate(() => {
-    const el = document.querySelector('.pane-tui-bar');
+    const el = document.querySelector('.pane .pane-agent-time');
     return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
   });
-  check('状态行是 [名字] 状态 时长 格式', /^\[.+\]\s*\w+\s+\d+[smh]/.test(barText), barText);
+  check('右上角显示 状态 + 时长', /^(working|idle|blocked|done|error)\s+\d+[smh]/.test(barText), barText);
 
   /* 打开「注入 TUI 提示符」后新开的会话应拿到 [user@host dir]$ */
   const promptInjected = await page.evaluate(async () => {
@@ -257,8 +257,8 @@ try {
     if (btn) btn.click();
   });
   await sleep(400);
-  const barsAfter = await page.evaluate(() => document.querySelectorAll('.pane-tui-bar').length);
-  check('切回「跟随系统」后状态行消失', barsAfter === 0, String(barsAfter));
+  const barsAfter = await page.evaluate(() => document.querySelectorAll('.pane .pane-agent-time').length);
+  check('切回「跟随系统」后不再显示状态文字', barsAfter === 0, String(barsAfter));
   await closeAllDialogs(page);
 
   await page.keyboard.down('Control');

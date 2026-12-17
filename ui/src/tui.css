@@ -349,56 +349,27 @@ html[data-theme='tui'] .hermes-compose textarea {
   border-radius: 0;
 }
 
-/* ---------- 欢迎页 ---------- */
-/* 窗格顶部状态行： [hermes-agent2] working 3m */
-html[data-theme='tui'] .pane-tui-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 4;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 8px;
-  background: var(--sidebar);
-  border-bottom: 1px solid var(--border);
+/* ---------- 窗格右上角：状态 + 时长（idle 8s） ---------- */
+/* 直接并进已有的 pane-host / pane-agent 那一行，不额外占高度 */
+html[data-theme='tui'] .pane .pane-agent-time {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 1;
   color: var(--text-3);
-  user-select: none;
-}
-html[data-theme='tui'] .pane-tui-bar .pane-tui-name {
-  color: var(--accent);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
-html[data-theme='tui'] .pane-tui-bar .pane-tui-state {
-  margin-left: auto;
-  white-space: nowrap;
-}
-html[data-theme='tui'] .pane-tui-bar .pane-tui-state.working {
+html[data-theme='tui'] .pane .pane-agent-time.working {
   color: var(--accent);
 }
-html[data-theme='tui'] .pane-tui-bar .pane-tui-state.blocked {
+html[data-theme='tui'] .pane .pane-agent-time.blocked {
   color: var(--warning);
 }
-html[data-theme='tui'] .pane-tui-bar .pane-tui-state.error {
+html[data-theme='tui'] .pane .pane-agent-time.done {
+  color: var(--accent);
+}
+html[data-theme='tui'] .pane .pane-agent-time.error {
   color: var(--danger);
-}
-html[data-theme='tui'] .pane-tui-bar .pane-tui-state.offline,
-html[data-theme='tui'] .pane-tui-bar .pane-tui-state.connecting {
-  color: var(--text-3);
-}
-
-/* 给状态行让出 22px，xterm 会自动重新 fit */
-html[data-theme='tui'] .pane .term-host {
-  top: 22px;
-}
-html[data-theme='tui'] .pane .pane-actions {
-  top: 26px;
 }
 
 /* ---------- 欢迎页 ---------- */
