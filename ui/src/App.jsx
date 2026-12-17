@@ -12,6 +12,7 @@ import { startAgentMonitor } from './lib/agent-monitor.js';
 // Loaded last so it can refine every component style below it.
 import './macos.css';
 import './crt.css';
+import './tui.css';
 
 /**
  * Applies settings.theme ("light" | "dark" | "system") to <html data-theme>.

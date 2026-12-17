@@ -27,8 +27,8 @@ function loadSettings() {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaults;
     const saved = JSON.parse(raw);
-    // 外观不再可配：跟随系统；终端配色固定 Traditional
-    saved.theme = 'system';
+    // 外观可选：跟随系统 / 浅色 / 深色 / TUI；终端配色固定 Traditional
+    if (!THEMES.includes(saved.theme)) saved.theme = 'system';
     // 只支持左右停靠，旧的上/下配置归一到左侧
     if (saved.dock !== 'right') saved.dock = 'left';
     saved.scheme = 'traditional';
@@ -54,12 +54,12 @@ function loadSettings() {
   }
 }
 
-const THEMES = ['light', 'dark', 'system', 'crt'];
+const THEMES = ['light', 'dark', 'system', 'crt', 'tui'];
 const DARK_QUERY = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
 function resolveTheme(theme) {
-  // 'crt' 是完整的一套皮肤（SecureCRT 风格），不跟随系统深浅色。
-  if (theme === 'light' || theme === 'dark' || theme === 'crt') return theme;
+  // 'crt' / 'tui' 是完整皮肤，不跟随系统深浅色。
+  if (theme === 'light' || theme === 'dark' || theme === 'crt' || theme === 'tui') return theme;
   return DARK_QUERY && DARK_QUERY.matches ? 'dark' : 'light';
 }
 

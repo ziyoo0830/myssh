@@ -224,6 +224,18 @@ try {
   await sleep(900);
   const settingsTitle = await page.evaluate(() => (document.querySelector('.dialog-title') || {}).textContent || '');
   check('Ctrl+, 打开偏好设置', settingsTitle.includes('偏好设置'), settingsTitle);
+  const themeSwitched = await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('.dialog button')].find((el) => el.textContent.trim() === 'TUI（终端风）');
+    if (!btn) return null;
+    btn.click();
+    return document.documentElement.getAttribute('data-theme');
+  });
+  check('偏好设置里能切到 TUI 皮肤', themeSwitched === 'tui', String(themeSwitched));
+  await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('.dialog button')].find((el) => el.textContent.trim() === '跟随系统');
+    if (btn) btn.click();
+  });
+  await sleep(400);
   await closeAllDialogs(page);
 
   await page.keyboard.down('Control');
@@ -260,39 +272,48 @@ try {
   await page.keyboard.up('Control');
   await sleep(2500);
   /* 「前台」= tmux attach，新窗格会绑定 hermes-agent2，Ctrl+K 应该只剩它 */
-  await page.evaluate(() => {
+  const canAttach = await page.evaluate(() => {
     const row = [...document.querySelectorAll('.hermes-row')].find((el) => el.textContent.includes('hermes-agent2'));
-    if (!row) return;
-    const btn = [...row.querySelectorAll('.hermes-actions .btn')].find((el) => el.textContent.trim() === '前台');
-    if (btn) btn.click();
+    if (!row) return false;
+    return [...row.querySelectorAll('.hermes-actions .btn')].some((el) => el.textContent.trim() === '前台');
   });
-  await sleep(5000);
-  for (let i = 0; i < 6; i += 1) {
-    await page.keyboard.down('Control');
-    await page.keyboard.press('KeyK');
-    await page.keyboard.up('Control');
-    await sleep(2500);
-    const open = await page.evaluate(() => /Agent 状态/.test(document.body.textContent || ''));
-    if (open) break;
-  }
-  const focused = await page.evaluate(() => ({
-    title: (document.querySelector('.dialog-title') || {}).textContent || '',
-    rows: [...document.querySelectorAll('.hermes-row .hermes-name')].map((el) => el.textContent.trim()),
-    tip: [...document.querySelectorAll('.hermes-notify-tip')].map((el) => el.textContent.trim()),
-    chips: document.querySelectorAll('.hermes-host').length,
-  }));
-  check('Ctrl+K 只列出当前窗格的 agent', focused.rows.length === 1 && focused.rows[0].includes('hermes-agent2'), JSON.stringify(focused.rows));
-  check('面板标题就是当前窗格的 agent', focused.title.includes('hermes-agent2'), focused.title);
-  check('当前窗格模式下不再显示主机切换条', focused.chips === 0, String(focused.chips));
-  check(
-    '提示「要操作别的 agent 先切窗格」',
-    focused.tip.some((text) => text.includes('切到它所在的窗格')),
-    JSON.stringify(focused.tip)
-  );
-  if (SHOT) {
-    const focusShot = SHOT.replace(/\.png$/i, '-focus.png');
-    await page.screenshot({ path: path.resolve(focusShot) });
-    console.log(`  截图：${path.resolve(focusShot)}`);
+  if (!canAttach) {
+    console.log('  - 远端没有运行中的 agent2（tmux 会话已停），跳过窗格聚焦用例');
+  } else {
+    await page.evaluate(() => {
+      const row = [...document.querySelectorAll('.hermes-row')].find((el) => el.textContent.includes('hermes-agent2'));
+      if (!row) return;
+      const btn = [...row.querySelectorAll('.hermes-actions .btn')].find((el) => el.textContent.trim() === '前台');
+      if (btn) btn.click();
+    });
+    await sleep(5000);
+    for (let i = 0; i < 6; i += 1) {
+      await page.keyboard.down('Control');
+      await page.keyboard.press('KeyK');
+      await page.keyboard.up('Control');
+      await sleep(2500);
+      const open = await page.evaluate(() => /Agent 状态/.test(document.body.textContent || ''));
+      if (open) break;
+    }
+    const focused = await page.evaluate(() => ({
+      title: (document.querySelector('.dialog-title') || {}).textContent || '',
+      rows: [...document.querySelectorAll('.hermes-row .hermes-name')].map((el) => el.textContent.trim()),
+      tip: [...document.querySelectorAll('.hermes-notify-tip')].map((el) => el.textContent.trim()),
+      chips: document.querySelectorAll('.hermes-host').length,
+    }));
+    check('Ctrl+K 只列出当前窗格的 agent', focused.rows.length === 1 && focused.rows[0].includes('hermes-agent2'), JSON.stringify(focused.rows));
+    check('面板标题就是当前窗格的 agent', focused.title.includes('hermes-agent2'), focused.title);
+    check('当前窗格模式下不再显示主机切换条', focused.chips === 0, String(focused.chips));
+    check(
+      '提示「要操作别的 agent 先切窗格」',
+      focused.tip.some((text) => text.includes('切到它所在的窗格')),
+      JSON.stringify(focused.tip)
+    );
+    if (SHOT) {
+      const focusShot = SHOT.replace(/\.png$/i, '-focus.png');
+      await page.screenshot({ path: path.resolve(focusShot) });
+      console.log(`  截图：${path.resolve(focusShot)}`);
+    }
   }
 
   check('渲染进程没有页面错误', pageErrors.length === 0, JSON.stringify(pageErrors).slice(0, 120));

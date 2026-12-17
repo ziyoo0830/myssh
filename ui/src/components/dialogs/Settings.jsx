@@ -7,6 +7,7 @@ const THEMES = [
   { value: 'light', label: '浅色' },
   { value: 'dark', label: '深色' },
   { value: 'crt', label: 'SecureCRT' },
+  { value: 'tui', label: 'TUI（终端风）' },
 ];
 
 /**
