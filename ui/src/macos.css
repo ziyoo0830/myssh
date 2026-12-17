@@ -1369,6 +1369,19 @@ html[data-theme='dark'] {
   color: var(--text-3);
 }
 
+/* 多主机总览：每行标出 agent 在哪台服务器上 */
+.hermes-hosttag {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(10, 132, 255, 0.12);
+  color: #0a84ff;
+}
+
 /* 首次引导：桌面通知说明 */
 .notify-intro-text { margin: 0 0 10px; font-size: 12.5px; line-height: 1.6; color: var(--text-1); }
 .hermes-notify-tip {

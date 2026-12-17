@@ -242,6 +242,22 @@
 /* ------------------------------------------------------------------ */
 /* Form rows                                                          */
 /* ------------------------------------------------------------------ */
+/* 新建会话 / 会话属性：单页表单的小节标题（连接 / 登录 / 终端 / 外观 / 日志） */
+.overlay .dialog .form-section {
+  margin: 18px 0 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0.04em;
+}
+.overlay .dialog .form-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
 .overlay .dialog .form-row {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);

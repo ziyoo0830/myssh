@@ -1,3 +1,10 @@
+/**
+ * 构建前端界面到 public/app（Electron 通过 app://myssh/ 加载这份产物）。
+ *
+ * 用法：
+ *   node scripts/build-ui.mjs           # 生产构建
+ *   node scripts/build-ui.mjs --watch   # 改 ui/src 时自动重建
+ */
 import { build, context } from 'esbuild';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +14,7 @@ const watch = process.argv.includes('--watch');
 const dev = watch || process.argv.includes('--dev');
 
 const options = {
-  entryPoints: [path.join(root, 'web', 'src', 'main.jsx')],
+  entryPoints: [path.join(root, 'ui', 'src', 'main.jsx')],
   bundle: true,
   outdir: path.join(root, 'public', 'app'),
   entryNames: 'app',
@@ -27,8 +34,8 @@ const options = {
 if (watch) {
   const ctx = await context(options);
   await ctx.watch();
-  console.log('[build-web] watching web/src …');
+  console.log('[build-ui] watching ui/src …');
 } else {
   await build(options);
-  console.log('[build-web] built public/app');
+  console.log('[build-ui] built public/app');
 }

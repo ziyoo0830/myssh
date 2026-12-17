@@ -4,6 +4,7 @@ import {
   getTerminal,
   activateTab,
   activatePane,
+  closeDialog,
   openDialog,
   paneOrder,
   toggleMenuCollapsed,
@@ -16,6 +17,29 @@ function isTypingTarget(target) {
   if (tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') return false;
   // xterm.js renders a hidden textarea; shortcuts must keep working there.
   return !(target.closest && target.closest('.xterm'));
+}
+
+/**
+ * Ctrl+K 只关心「当前窗格里的那个 agent」。
+ * 优先用窗格绑定的 tmux 会话名（点「前台」进来时就是 hermes-xxx），
+ * 拿不到时退而求其次：把窗格最近几十行画面带过去，让面板按画面去匹配。
+ */
+function focusOf(pane) {
+  const session = pane.session || {};
+  const startCommand = String(session.startCommand || '');
+  const attach = startCommand.match(/tmux\s+attach\s+-t\s+['"]?([^\s'"]+)/i);
+  let tmuxSession = attach ? attach[1] : '';
+  if (!tmuxSession && /^hermes-/.test(String(session.name || ''))) tmuxSession = String(session.name);
+
+  let tail = [];
+  try {
+    const terminal = getTerminal(pane.id);
+    if (terminal && typeof terminal.readBottomLines === 'function') tail = terminal.readBottomLines(40);
+  } catch {
+    /* 窗格还没就绪就算了 */
+  }
+
+  return { host: session.host || '', tmuxSession, tail };
 }
 
 /**
@@ -47,7 +71,13 @@ export function handleShortcut(event) {
      */
     const tab = getState().tabs.find((t) => t.id === getState().activeTabId);
     const pane = tab && tab.panes.find((p) => p.id === tab.activePaneId);
-    if (pane && pane.session && pane.status === 'connected') openDialog('agents');
+    if (pane && pane.session && pane.status === 'connected') {
+      /* 已经开着就先关掉，免得连按几次叠出一堆面板 */
+      for (const dialog of getState().dialogs.filter((item) => item.type === 'agents')) {
+        closeDialog(dialog.id, true);
+      }
+      openDialog('agents', { focus: focusOf(pane) });
+    }
     return;
   }
   if (ctrl && event.shiftKey && event.code === 'KeyM') {

@@ -2,7 +2,7 @@
  * Agent 状态机测试：分类规则 + 跃迁事件。
  * 运行：node scripts/agent-state-test.js
  */
-import { classify, createTracker, extractQuestion, formatAgo, STATE_LABEL } from '../web/src/lib/agent-state.js';
+import { classify, createTracker, extractQuestion, formatAgo, STATE_LABEL } from '../ui/src/lib/agent-state.js';
 
 let passed = 0;
 const fails = [];

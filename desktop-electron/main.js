@@ -9,7 +9,7 @@
  *
  *   app://myssh/            -> public/index.html
  *   app://myssh/app/app.js  -> public/app/app.js
- *   app://myssh/api/...     -> the API handlers from server/index.js
+ *   app://myssh/api/...     -> the API handlers from server/api.js
  *   /ws, /ws/pane, /ws/agents -> IPC bridge to the same socket handlers
  */
 const path = require('node:path');

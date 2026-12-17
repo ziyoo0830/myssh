@@ -1,4 +1,4 @@
-import { detectScreen, applyTransition, labelFor } from '../web/src/lib/agent-detect.js';
+import { detectScreen, applyTransition, labelFor } from '../ui/src/lib/agent-detect.js';
 
 let failures = 0;
 function check(name, actual, expected) {

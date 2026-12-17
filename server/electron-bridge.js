@@ -2,16 +2,16 @@
  * MySSH — Electron IPC bridge for the server's socket handlers.
  *
  * The desktop build has no HTTP/WebSocket port: the SSH backend runs inside the
- * Electron main process. This module adapts IPC messages to the very same
- * handler functions used by server/index.js:
+ * Electron main process. This module adapts IPC messages to the same handler
+ * functions the API layer uses:
  *
  *   /ws/pane    -> handlePaneSocket(ws)   (pane-manager.js)
  *   /ws/agents  -> attachAgentSocket(ws)  (agents.js)
  *   /ws         -> attachSshSession(ws)   (ssh.js)
  *
  * The existing handlers only need a small subset of the `ws` API, so the bridge
- * hands them `FakeWebSocket` below instead of a real socket. Nothing in the
- * existing HTTP server is touched: importing this module has no side effects.
+ * hands them `FakeWebSocket` below instead of a real socket. Importing this
+ * module has no side effects.
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,7 @@ export const SERVER_DIR = __dirname;
 
 /**
  * True when `rawUrl` is one of the UI's socket endpoints, regardless of scheme
- * or host: ws://myssh/ws/pane, ws://127.0.0.1:52700/ws, app://myssh/ws/agents.
+ * or host: ws://myssh/ws/pane, app://myssh/ws/agents.
  */
 export function isBridgedUrl(rawUrl) {
   let url;

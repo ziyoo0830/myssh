@@ -21,9 +21,43 @@
 - hermes 的 **Clarify 提问**（`? 澄清：…` / `❓ Clarify`）原来被判成「工作中」
 - 面板合并 tracker 结果时把 `name` 覆盖成 id，导致「启动」发出 `hermes:hermes`
 
+## 2026-12-17 第四段：只保留桌面版
+
+后续补充（同日）：
+
+- 新建会话 / 会话属性去掉 5 个页签，合并成一页表单（连接 → 登录 → 终端 → 外观 → 日志），长了下拉滚动
+- Ctrl+K 只看当前窗格：窗格绑定了 tmux 会话就按会话名过滤，否则拿窗格画面和 agent 预览比对；要操作别的 agent 先切到对应窗格
+- 连按 Ctrl+K 不再叠出多个面板（先关旧面板再开）
+- `test:electron` 扩到 23 条：新增分屏 / SFTP / 查找 / 偏好设置 / 新建会话单页 / 窗格聚焦检查
+
+产品只走 Electron 单进程，浏览器 / HTTP 模式整段删除，避免后续误用：
+
+- `server/index.js`（HTTP + WebSocket 服务）→ 拆出 `server/api.js`（只有 `handleApi`）
+- `desktop-electron/protocol.js` 改为直接 import `server/api.js`（`app://myssh/api/...`）
+- 删除 `scripts/` 下的 HTTP 开发服务器与浏览器测试：`dev.js`、`hc.js`、`demo-server.js`、
+  `smoke-test.js`、`ui-test.js`、`multi-pane-test.js`、`smart-paste-test.js`、
+  `agent-panel-test.js`、`agent-report-test.js`、`pane-notice-test.js`、
+  `hermes-events-test.js`、`real-test.js`、`build-web.mjs`（改名 `build-ui.mjs`）
+- 新增 `scripts/electron-test.mjs`：启动真实 `MySSH.exe`，用 Chromium 远程调试端口驱动
+  `app://` 界面，覆盖欢迎页 → 会话 → Ctrl+K 面板 → 多主机总览
+- `npm test` 只跑纯单元测试（状态判定 / 识别规则 / 内存上限）+ `test:electron`
+
+被删除的文件备份在 `D:\deepseek-harness\myssh-removed-web-20261217-141107`。
+
+## 2026-12-17 第三段：多主机总览
+
+| # | 项 | 实现 |
+| --- | --- | --- |
+| 11 | 多主机总览 | 面板加「全部主机」，一次看所有已保存服务器上的 agent；每行标主机，动作按 agent 所在主机路由 |
+| — | 后台监控覆盖全部主机 | 改为轮询 `/api/agents/fleet`，标题栏计数不再只算当前窗口 |
+| — | SSH 连接池 | 按 `用户@主机:端口` 复用连接（空闲 90 秒关闭），6 秒轮询不再重复握手；实测冷启动 2.2s → 复用 1.1s |
+| — | 扫描支持密钥认证 | 原来只传 password，私钥 / agent / keyboard-interactive 的主机扫不到；改用 `buildAuth` + TOFU 主机密钥校验 |
+
+新增测试：`npm run test:panel` 增加多主机用例（24 条）。
+
 ## 尚未做
 
-- 10 飞书远程审批、11 多主机总览
+- 10 飞书远程审批
 - 「前台」按钮的真机点击验证
 
 ## 2026-12-17 第一段

@@ -45,6 +45,8 @@
 - **状态自动汇报**：agent 干完 / 等你确认 / 出错时弹提示（界面提示 + 可选桌面通知），不用一直盯终端
 - 首次启动会介绍一次上面的汇报机制；桌面通知没开时面板里也有「开启通知」按钮
 - 多个 agent 同时变化时合并成一条提示；标题栏显示 `(N) MySSH` 表示有 N 个需要你介入
+- **多主机总览**：面板里点「全部主机」，一次看所有已保存服务器上的 agent（不开窗格也能看），每行标出所在主机；审批 / 发消息 / 停止自动发到对应主机
+- 后台监控也覆盖全部已保存主机：SSH 连接按「用户@主机:端口」复用，每 6 秒刷新不会把登录日志刷爆
 - 面板标题栏可**最小化**（只留标题）/ **最大化**（铺满窗口），每 4 秒自动刷新
 - 带 `startCommand` 的保活会话断线后自动重连（最多 5 次，指数退避）
 
@@ -58,23 +60,19 @@
 
 ## 快速开始
 
-需要 Node.js 18+ 与 pnpm（或 npm）。
+需要 Node.js 18+ 与 pnpm（或 npm）。只有桌面版：没有浏览器版，也不监听 HTTP 端口。
 
 ```bash
 git clone https://github.com/ziyoo0830/myssh.git
 cd myssh
 pnpm install
 
-node scripts/build-web.mjs     # 构建界面到 public/app
+node scripts/build-ui.mjs        # 构建界面到 public/app
 node scripts/build-electron.mjs  # 打包 Electron 桌面版到 dist/MySSH-electron
+node scripts/deploy-electron.mjs # 部署到 %LOCALAPPDATA%\MySSH-app 并更新桌面快捷方式
 ```
 
-开发时跑浏览器版：
-
-```bash
-node scripts/build-web.mjs --watch
-node server/index.js           # http://127.0.0.1:52700
-```
+改完 `ui/src` 后重新 `build-ui` → `build-electron` → `deploy`，再启动 MySSH。
 
 ---
 
@@ -129,11 +127,14 @@ node scripts/deploy-electron.mjs
 myssh/
 ├─ desktop-electron/   Electron 外壳（main / preload / app:// 协议 / WS 桥）
 ├─ server/             后端：SSH、PTY、SFTP、代理探测、持久窗格、Hermes 探测
+│  ├─ api.js           路由（app:// 协议直接调用，没有 HTTP 服务）
 │  ├─ ssh.js           SSH 会话、认证、PTY、SFTP、主机密钥、日志
 │  ├─ hermes.js        远端 hermes/agentN 探测（tmux + 进程 + 画面）
+│  ├─ agent-providers.js  提供方注册表：hermes / CLI agent、多主机扫描、连接池
+│  ├─ agent-state.js   状态判定（画面 + CPU + 输出变化）
 │  ├─ agents.js        代理远程探测与活动流解析
 │  └─ store.js         会话与 known_hosts 持久化
-├─ web/src/            React 界面
+├─ ui/src/             React 界面
 │  ├─ components/      终端、分屏、SFTP、对话框…
 │  └─ lib/             终端会话、快捷键、菜单动作、代理检测规则
 ├─ public/             index.html + vendor/zmodem.js
@@ -142,19 +143,23 @@ myssh/
 
 ---
 
-## HTTP API / WebSocket
+## 内部接口
 
-给脚本和自动化用的（HTTP 模式与 Electron 单进程模式共用同一套 handler）：
+界面通过 `app://myssh/api/...` 调后端，没有本地 HTTP 服务；路由在 `server/api.js`，
+由 `desktop-electron/protocol.js` 在主进程里直接调用。主要接口：
 
 ```
 GET  /api/health
 GET  /api/sessions        PUT/POST 保存
 GET  /api/known-hosts
 GET  /api/hermes?host=…   远端 hermes 多 agent 探测
+GET  /api/agents/scan?host=…   单主机 agent 扫描
+GET  /api/agents/fleet         所有已保存主机的 agent（多主机总览）
+POST /api/agents/stop|send|answer|launch
 GET  /api/panes           POST 新建 / DELETE 关闭
 GET  /api/agents
 
-WS   /ws                  交互式 SSH
+WS   /ws                  交互式 SSH（经 preload 桥到主进程）
 WS   /ws/pane             服务端持久窗格（断线可回放）
 WS   /ws/agents           代理状态与活动流
 ```
@@ -164,11 +169,10 @@ WS   /ws/agents           代理状态与活动流
 ## 测试
 
 ```bash
-npm test              # 端到端冒烟测试
-npm run test:ui       # React 界面无头 Edge 测试（ZMODEM、分屏、快捷键…）
-npm run test:panes    # 多窗格 / 复制窗格 / 按窗格 SFTP
-npm run test:real     # 真实主机回归（连接、命令、rz/sz）
-npm run test:detect   # 代理状态识别规则
+npm test              # agent 状态判定（纯单元）
+npm run test:detect   # 代理类型识别规则
+npm run test:memory   # 窗格缓冲内存上限
+npm run test:electron # 启动真实 Electron 应用跑端到端（app:// + IPC + 多主机面板）
 ```
 
 ---

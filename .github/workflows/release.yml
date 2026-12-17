@@ -57,14 +57,14 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: 构建界面
-        run: node scripts/build-web.mjs
+        run: node scripts/build-ui.mjs
 
       - name: 打包桌面版
         run: node scripts/build-electron.mjs
 
-      - name: 冒烟测试（仅 Windows）
+      - name: 单元测试（仅 Windows）
         if: matrix.os == 'windows-latest'
-        run: node scripts/smoke-test.js
+        run: node scripts/agent-state-test.js && node scripts/agent-detect-test.js
 
       # macOS 未签名会被 Gatekeeper 拦，这里做 ad-hoc 签名
       - name: ad-hoc 签名（macOS）

@@ -2,15 +2,12 @@
 /**
  * MySSH — `app://` protocol.
  *
- * The renderer loads `app://myssh/` instead of `http://127.0.0.1:52700/`, so
- * the desktop build needs no local HTTP server at all:
+ * The renderer loads `app://myssh/`; the desktop build has no HTTP server:
  *
  *   app://myssh/...          -> static files from public/
- *   app://myssh/api/...      -> the exact same API logic as server/index.js
- *                               (imported, not re-implemented)
+ *   app://myssh/api/...      -> handleApi() from server/api.js (imported)
  *
- * The static handler keeps the MIME table and the path-traversal guard of
- * server/index.js byte-for-byte identical in behaviour.
+ * The static handler owns its MIME table and a path-traversal guard.
  */
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -21,7 +18,7 @@ const SCHEME = 'app';
 const HOST = 'myssh';
 const ORIGIN = `${SCHEME}://${HOST}`;
 
-// Keep in sync with MIME_TYPES in server/index.js.
+// Static-file MIME table for the app:// handler.
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -73,11 +70,11 @@ function locatePublicDir(appDir) {
   return found;
 }
 
-/** server/index.js is a sibling of the shell in the portable layout. */
+/** server/api.js is a sibling of the shell in the portable layout. */
 function locateServerEntry(appDir) {
   return firstExistingFile([
-    path.join(appDir, 'server', 'index.js'),
-    path.join(appDir, '..', 'server', 'index.js'),
+    path.join(appDir, 'server', 'api.js'),
+    path.join(appDir, '..', 'server', 'api.js'),
   ]);
 }
 
@@ -224,7 +221,7 @@ async function readRequestBody(request) {
 }
 
 /**
- * Calls the shared `handleApi(req, res, pathname, url)` from server/index.js
+ * Calls the shared `handleApi(req, res, pathname, url)` from server/api.js
  * through Node-shaped adapters and turns the result into a fetch Response.
  */
 async function handleApiRequest(handleApi, request, pathname, url, headers, body) {
@@ -292,7 +289,7 @@ function forbidden() {
   });
 }
 
-/** Mirrors serveStatic() in server/index.js, including the traversal guard. */
+/** Serve one file from public/; refuses paths outside it. */
 async function serveStatic(publicDir, request, pathname) {
   const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   const filePath = path.resolve(publicDir, relative);
@@ -355,7 +352,7 @@ async function installAppProtocol(protocol, options = {}) {
       loadError = err;
     }
   } else {
-    loadError = new Error('server/index.js not found');
+    loadError = new Error('server/api.js not found');
   }
   if (loadError) {
     console.error('[myssh] API backend unavailable:', loadError.message);

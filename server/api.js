@@ -1,35 +1,24 @@
-import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { WebSocketServer } from 'ws';
-import { attachSshSession } from './ssh.js';
-import { attachAgentSocket } from './agents.js';
+/**
+ * MySSH API（唯一入口）。
+ *
+ * 桌面版没有 HTTP 服务：Electron 主进程把 `app://myssh/api/...` 的请求
+ * 转成 Node 风格的 req/res，交给这里的 `handleApi`（见 desktop-electron/protocol.js）。
+ * 所以这个文件只做路由和业务调用，不监听端口、不提供静态文件。
+ */
+import { answerAgent, launchAgent, scanAgents, scanHosts, sendToAgent, stopAgent } from './agent-providers.js';
 import { probeHermes } from './hermes.js';
-import { answerAgent, launchAgent, scanAgents, sendToAgent, stopAgent } from './agent-providers.js';
 import {
-  handlePaneSocket,
-  listPanes,
+  closePane,
   createPane,
   getPane,
-  closePane,
-  paneRead,
+  listPanes,
   paneInput,
   paneKeys,
+  paneRead,
   paneSetAgent,
   waitAgentState,
 } from './pane-manager.js';
-import {
-  ensureDataDirs,
-  loadSessions,
-  saveSessions,
-  loadKnownHosts,
-  deleteKnownHost,
-} from './store.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT_DIR = path.resolve(__dirname, '..');
-const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+import { deleteKnownHost, loadKnownHosts, loadSessions, saveSessions } from './store.js';
 
 /** /api/agents/<name> 的动作表 */
 const AGENT_ACTIONS = {
@@ -46,21 +35,6 @@ const AGENT_ACTIONS = {
     }),
 };
 
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.map': 'application/json; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-};
-
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -69,21 +43,6 @@ function sendJson(res, status, payload) {
     'Content-Length': Buffer.byteLength(body),
   });
   res.end(body);
-}
-
-/**
- * Reject cross-origin browser requests so a random web page cannot drive the
- * local API (CSRF) while the app is running. Requests without an Origin header
- * (curl, hc, smoke tests) are still allowed.
- */
-function sameOrigin(req) {
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  try {
-    return new URL(origin).host === (req.headers.host || '');
-  } catch {
-    return false;
-  }
 }
 
 function readBody(req, limit = 4 * 1024 * 1024) {
@@ -104,52 +63,15 @@ function readBody(req, limit = 4 * 1024 * 1024) {
   });
 }
 
-function serveStatic(req, res, pathname) {
-  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const filePath = path.resolve(PUBLIC_DIR, relative);
-  if (!filePath.startsWith(PUBLIC_DIR + path.sep) && filePath !== PUBLIC_DIR) {
-    sendJson(res, 403, { error: 'forbidden' });
-    return;
-  }
-  fs.stat(filePath, (err, stat) => {
-    if (err || !stat.isFile()) {
-      sendJson(res, 404, { error: 'not found' });
-      return;
-    }
-    const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
-      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
-      'Content-Length': stat.size,
-    });
-    if (req.method === 'HEAD') {
-      res.end();
-      return;
-    }
-    fs.createReadStream(filePath)
-      .on('error', () => res.destroy())
-      .pipe(res);
-  });
-}
-
 /**
- * Reusable API dispatcher. Exported so the Electron desktop build can serve the
- * exact same endpoints in-process (desktop-electron/protocol.js) without an
- * HTTP server; the HTTP path below calls it unchanged.
+ * 路由一次 API 调用。req/res 是 Node 风格的适配对象，
+ * 桌面壳（protocol.js）和测试都能直接复用。
  */
 export async function handleApi(req, res, pathname, url) {
-      if (pathname === '/api/health') {
-        // 健康检查允许跨源访问，便于外部探活脚本调用。
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-        if (req.method === 'OPTIONS') {
-          res.writeHead(204);
-          res.end();
-          return undefined;
-        }
-        return sendJson(res, 200, { ok: true, name: 'myssh', time: new Date().toISOString() });
-      }
+  if (pathname === '/api/health') {
+    return sendJson(res, 200, { ok: true, name: 'myssh', time: new Date().toISOString() });
+  }
+
   if (pathname === '/api/sessions') {
     if (req.method === 'GET') return sendJson(res, 200, loadSessions());
     if (req.method === 'PUT' || req.method === 'POST') {
@@ -164,10 +86,12 @@ export async function handleApi(req, res, pathname, url) {
     }
     return sendJson(res, 405, { error: 'method not allowed' });
   }
+
   if (pathname === '/api/known-hosts') {
     if (req.method === 'GET') return sendJson(res, 200, loadKnownHosts());
     return sendJson(res, 405, { error: 'method not allowed' });
   }
+
   // Hermes 多 agent 工作区：按主机名探测远端的 agent / tmux 会话 / 进程
   if (pathname === '/api/hermes') {
     const host = url.searchParams.get('host') || '';
@@ -181,6 +105,7 @@ export async function handleApi(req, res, pathname, url) {
       return sendJson(res, 502, { error: (err && err.message) || '探测失败' });
     }
   }
+
   /*
    * Agent 操作：停止 / 追加指令 / 确认框选择 / 启动。
    * 统一走 POST + JSON body，错误统一返回 { error }。
@@ -203,6 +128,25 @@ export async function handleApi(req, res, pathname, url) {
       return sendJson(res, 502, { error: (err && err.message) || '操作失败' });
     }
   }
+
+  // 多主机总览：一次扫描所有（或 ids 指定的）已保存主机
+  if (pathname === '/api/agents/fleet') {
+    const ids = (url.searchParams.get('ids') || '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const data = loadSessions();
+    const all = data.sessions || [];
+    const targets = ids.length ? all.filter((session) => ids.includes(session.id)) : all;
+    if (!targets.length) return sendJson(res, 200, { scannedAt: Date.now(), hosts: [] });
+    try {
+      const hosts = await scanHosts(targets, { concurrency: 4 });
+      return sendJson(res, 200, { scannedAt: Date.now(), hosts });
+    } catch (err) {
+      return sendJson(res, 502, { error: (err && err.message) || '探测失败' });
+    }
+  }
+
   // Agent 状态扫描：Hermes + 其它终端 CLI agent（提供方见 server/agent-providers.js）
   if (pathname === '/api/agents/scan') {
     const host = url.searchParams.get('host') || '';
@@ -216,6 +160,7 @@ export async function handleApi(req, res, pathname, url) {
       return sendJson(res, 502, { error: (err && err.message) || '探测失败' });
     }
   }
+
   if (pathname.startsWith('/api/known-hosts/')) {
     const id = decodeURIComponent(pathname.slice('/api/known-hosts/'.length));
     if (req.method === 'DELETE') {
@@ -377,79 +322,4 @@ export async function handleApi(req, res, pathname, url) {
   }
 
   return sendJson(res, 404, { error: 'unknown api endpoint' });
-}
-
-export function startServer(options = {}) {
-  const port = Number(options.port || process.env.PORT || 52700);
-  const host = options.host || process.env.HOST || '127.0.0.1';
-  ensureDataDirs();
-
-  const server = http.createServer((req, res) => {
-    let pathname;
-    try {
-      const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-      pathname = decodeURIComponent(url.pathname);
-      if (pathname.startsWith('/api/')) {
-            // /api/health is probed cross-origin by the desktop shell splash
-            // page, so it must not be blocked by the same-origin guard.
-            if (pathname !== '/api/health' && !sameOrigin(req)) {
-              sendJson(res, 403, { error: 'forbidden origin' });
-              return;
-            }
-        handleApi(req, res, pathname, url).catch((err) => {
-          sendJson(res, 500, { error: err.message || '服务器内部错误' });
-        });
-        return;
-      }
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        sendJson(res, 405, { error: 'method not allowed' });
-        return;
-      }
-      serveStatic(req, res, pathname);
-    } catch {
-      sendJson(res, 400, { error: 'bad request' });
-    }
-  });
-
-  const wss = new WebSocketServer({ server, maxPayload: 128 * 1024 * 1024 });
-  wss.on('connection', (ws, req) => {
-    if (!sameOrigin(req)) {
-      ws.close(1008, 'forbidden origin');
-      return;
-    }
-    let pathname = '/ws';
-    try {
-      pathname = new URL(req.url || '/ws', 'http://localhost').pathname;
-    } catch {
-      /* ignore */
-    }
-    if (pathname === '/ws/agents') attachAgentSocket(ws);
-    else if (pathname === '/ws/pane') handlePaneSocket(ws);
-    else if (pathname === '/ws') attachSshSession(ws);
-    else ws.close(1008, 'unknown path');
-  });
-  wss.on('error', (err) => console.error('[ws]', err.message));
-
-  server.on('error', (err) => console.error('[http]', err.message));
-  server.listen(port, host, () => {
-    const addr = server.address();
-    const url = `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${addr.port}`;
-    console.log(`[myssh] listening on ${url}`);
-  });
-
-  server.on('close', () => {
-    try {
-      wss.close();
-    } catch {
-      /* ignore */
-    }
-  });
-
-  return server;
-}
-
-const isMain =
-  process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
-if (isMain) {
-  startServer();
 }

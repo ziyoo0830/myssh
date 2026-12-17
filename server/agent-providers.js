@@ -14,6 +14,7 @@
  *   - previews：每个 tmux 会话最近若干行画面（session -> string）
  */
 import { Client } from 'ssh2';
+import { buildAuth, verifyHostKey } from './ssh-auth.js';
 import { classify, extractChoices, extractQuestion } from './agent-state.js';
 
 const MARK = {
@@ -60,36 +61,169 @@ const PROBE_SCRIPT = [
   `echo ${MARK.end}`,
 ].join('\n');
 
-function execOnce(session, script, timeoutMs = 20000) {
+/* ─────────────────────────── 连接池 ───────────────────────────
+ * 监控每 5~6 秒扫一次所有主机。如果每次扫描都重新握手，主机一多
+ * 服务器上的登录日志就会被刷屏，而且 20 秒的握手超时会让面板明显卡顿。
+ * 这里按「用户@主机:端口」复用连接：扫描和面板动作共用同一条连接，
+ * 空闲 90 秒后自动关掉。连接挂了就丢掉、下次重连。
+ */
+const POOL_IDLE_MS = 90_000;
+const CONNECT_TIMEOUT_MS = 8000;
+const pool = new Map();
+let sweepTimer = null;
+
+function poolKey(session) {
+  return `${session.username || ''}@${session.host}:${Number(session.port) || 22}`;
+}
+
+/** 建立一条新连接：支持密码 / 私钥 / ssh-agent / keyboard-interactive，并走 TOFU 主机密钥校验 */
+function openClient(session) {
+  const host = String(session.host || '').trim();
+  const port = Number(session.port) || 22;
+  const username = String(session.username || '').trim();
+  let auth;
+  try {
+    auth = buildAuth(session.auth || {});
+  } catch (err) {
+    return Promise.reject(err);
+  }
+
   return new Promise((resolve, reject) => {
     const client = new Client();
-    let done = false;
-    const finish = (err, out) => {
-      if (done) return;
-      done = true;
+    let settled = false;
+    let hostKeyError = null;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
       try { client.end(); } catch { /* ignore */ }
-      if (err) reject(err);
-      else resolve(out);
+      reject(err);
     };
+
     client.on('ready', () => {
-      client.exec(script, (err, stream) => {
-        if (err) return finish(err);
-        let out = '';
-        stream.on('data', (d) => { out += d.toString('utf8'); });
-        stream.stderr.on('data', (d) => { out += d.toString('utf8'); });
-        stream.on('close', () => finish(null, out));
-        return undefined;
-      });
+      if (settled) return;
+      settled = true;
+      resolve(client);
     });
-    client.on('error', (e) => finish(e));
-    client.connect({
-      host: session.host,
-      port: Number(session.port) || 22,
-      username: session.username,
-      password: session.auth && session.auth.password ? session.auth.password : undefined,
-      readyTimeout: timeoutMs,
+    client.on('error', (err) => fail(hostKeyError || err));
+    client.on('keyboard-interactive', (name, instructions, lang, prompts, finish) => {
+      const password = String((session.auth && session.auth.password) || '');
+      finish(prompts.map(() => password));
+    });
+
+    try {
+      client.connect({
+        host,
+        port,
+        username,
+        readyTimeout: CONNECT_TIMEOUT_MS,
+        keepaliveInterval: 15000,
+        keepaliveCountMax: 4,
+        tryKeyboard: auth.method === 'keyboard-interactive' || auth.method === 'auto',
+        hostVerifier: (key) => {
+          const result = verifyHostKey({
+            host,
+            port,
+            key,
+            acceptNewHostKey: Boolean(session.acceptNewHostKey),
+          });
+          if (!result.ok) hostKeyError = new Error(result.error);
+          return result.ok;
+        },
+        ...auth.opts,
+      });
+    } catch (err) {
+      fail(err);
+    }
+  });
+}
+
+function ensureSweep() {
+  if (sweepTimer) return;
+  sweepTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of pool) {
+      if (entry.pending) continue;
+      if (now - entry.lastUsed < POOL_IDLE_MS) continue;
+      pool.delete(key);
+      try { entry.client.end(); } catch { /* ignore */ }
+    }
+  }, 30_000);
+  if (typeof sweepTimer.unref === 'function') sweepTimer.unref();
+}
+
+async function acquireClient(session) {
+  const key = poolKey(session);
+  const entry = pool.get(key);
+  if (entry) {
+    if (entry.client) {
+      entry.lastUsed = Date.now();
+      return entry.client;
+    }
+    if (entry.pending) return entry.pending;
+  }
+
+  const pending = openClient(session)
+    .then((client) => {
+      const fresh = { client, pending: null, lastUsed: Date.now() };
+      pool.set(key, fresh);
+      client.on('close', () => {
+        if (pool.get(key) === fresh) pool.delete(key);
+      });
+      client.on('error', () => {
+        if (pool.get(key) === fresh) pool.delete(key);
+      });
+      ensureSweep();
+      return client;
+    })
+    .catch((err) => {
+      const current = pool.get(key);
+      if (current && current.pending === pending) pool.delete(key);
+      throw err;
+    });
+
+  pool.set(key, { client: null, pending, lastUsed: Date.now() });
+  return pending;
+}
+
+function execOnClient(client, script, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    client.exec(script, (err, stream) => {
+      if (err) return reject(err);
+      let out = '';
+      let done = false;
+      const finish = (error) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve(out);
+      };
+      const timer = setTimeout(() => {
+        try { stream.close(); } catch { /* ignore */ }
+        finish(new Error('远程命令超时'));
+      }, timeoutMs);
+      stream.on('data', (d) => { out += d.toString('utf8'); });
+      stream.stderr.on('data', (d) => { out += d.toString('utf8'); });
+      stream.on('close', () => finish());
+      stream.on('error', (e) => finish(e));
+      return undefined;
     });
   });
+}
+
+/** 在复用连接上执行一段脚本；连接已经死掉时重连一次再试 */
+async function execOn(session, script, timeoutMs = 20000) {
+  const key = poolKey(session);
+  try {
+    const client = await acquireClient(session);
+    return await execOnClient(client, script, timeoutMs);
+  } catch (err) {
+    if (!pool.has(key)) {
+      const client = await acquireClient(session);
+      return await execOnClient(client, script, timeoutMs);
+    }
+    throw err;
+  }
 }
 
 function sections(raw) {
@@ -209,7 +343,7 @@ function sections(raw) {
 
 /** 一次 SSH 拿到所有公共数据 */
 export async function runProbe(session) {
-  const raw = await execOnce(session, PROBE_SCRIPT);
+  const raw = await execOn(session, PROBE_SCRIPT);
   return { raw, ...sections(raw) };
 }
 
@@ -338,13 +472,67 @@ export async function scanAgents(session) {
 }
 
 /**
+ * 多主机总览：并发扫描一组会话，单台失败不影响其它主机。
+ * 返回每台主机一条记录，agents 里带上 host / hostLabel 方便面板直接渲染。
+ */
+export async function scanHosts(sessions, options = {}) {
+  const list = (sessions || []).filter((session) => session && session.host);
+  const concurrency = Math.max(1, Math.min(8, Number(options.concurrency) || 4));
+  const results = new Array(list.length);
+  let next = 0;
+
+  const worker = async () => {
+    while (next < list.length) {
+      const index = next;
+      next += 1;
+      const session = list[index];
+      const startedAt = Date.now();
+      const label = session.name || `${session.username || ''}@${session.host}`;
+      try {
+        const scan = await scanAgents(session);
+        results[index] = {
+          sessionId: session.id || null,
+          host: session.host,
+          port: Number(session.port) || 22,
+          label,
+          ok: true,
+          agents: (scan.agents || []).map((agent) => ({
+            ...agent,
+            host: session.host,
+            hostLabel: label,
+          })),
+          providers: scan.providers || [],
+          scannedAt: Date.now(),
+          elapsed: Date.now() - startedAt,
+        };
+      } catch (err) {
+        results[index] = {
+          sessionId: session.id || null,
+          host: session.host,
+          port: Number(session.port) || 22,
+          label,
+          ok: false,
+          error: (err && err.message) || '探测失败',
+          agents: [],
+          scannedAt: Date.now(),
+          elapsed: Date.now() - startedAt,
+        };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, worker));
+  return results;
+}
+
+/**
  * 停掉一个 agent 的 tmux 会话（等价于 tmux kill-session -t <name>）。
  * 只允许合法的会话名，避免拼进 shell。
  */
 export async function stopAgent(session, tmuxSession) {
   const name = String(tmuxSession || '');
   if (!/^[A-Za-z0-9._:-]+$/.test(name)) throw new Error('会话名不合法');
-  const out = await execOnce(session, `tmux kill-session -t '${name}' 2>&1 || true`);
+  const out = await execOn(session, `tmux kill-session -t '${name}' 2>&1 || true`);
   return { ok: true, session: name, output: out.trim() };
 }
 
@@ -371,7 +559,7 @@ export async function sendToAgent(session, tmuxSession, text, options = {}) {
   steps.push(sendKeysCmd(name, body));
   steps.push('sleep 0.3');
   steps.push(`tmux send-keys -t '${name}' Enter`);
-  await execOnce(session, steps.join('; '));
+  await execOn(session, steps.join('; '));
   return { ok: true, session: name, steer: Boolean(options.steer) };
 }
 
@@ -391,7 +579,7 @@ export async function answerAgent(session, tmuxSession, options = {}) {
   for (let i = 0; i < Math.abs(delta); i += 1) steps.push(`tmux send-keys -t '${name}' ${key}`);
   if (steps.length) steps.push('sleep 0.2');
   steps.push(`tmux send-keys -t '${name}' Enter`);
-  await execOnce(session, steps.join('; '));
+  await execOn(session, steps.join('; '));
   return { ok: true, session: name, index: target };
 }
 
@@ -414,7 +602,7 @@ export async function launchAgent(session, options = {}) {
     'sleep 1',
     `tmux has-session -t '${tmuxSession}' 2>/dev/null && echo STARTED || echo FAILED`,
   ].join('; ');
-  const out = await execOnce(session, script);
+  const out = await execOn(session, script);
   if (!out.includes('STARTED')) throw new Error('启动失败：' + out.trim().slice(0, 120));
   return { ok: true, session: tmuxSession, flags, cwd: cwd || null };
 }

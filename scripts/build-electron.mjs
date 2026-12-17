@@ -207,7 +207,18 @@ function assertInputs() {
   }
 
   assertDir(path.join(ROOT, 'server'), 'server/');
-  for (const file of ['index.js', 'electron-bridge.js', 'ssh.js', 'agents.js', 'pane-manager.js', 'store.js', 'ssh-auth.js']) {
+  for (const file of [
+    'api.js',
+    'agent-providers.js',
+    'agent-state.js',
+    'agents.js',
+    'electron-bridge.js',
+    'hermes.js',
+    'pane-manager.js',
+    'ssh.js',
+    'ssh-auth.js',
+    'store.js',
+  ]) {
     assertFile(path.join(ROOT, 'server', file), `server/${file}`);
   }
 
@@ -369,7 +380,7 @@ function writeReadme() {
       '  如果双击没有反应，改用同目录的 start.cmd（出错时会留下窗口提示）。',
       '  显卡驱动或远程桌面环境下若仍起不来，试试 start-nogpu.cmd。',
     '  SSH 后端运行在 Electron 主进程内，没有本地 HTTP 服务，',
-    '  不占用 52700 端口，也不需要单独的 node.exe。',
+    '  不监听任何本地端口，也不需要单独的 node.exe。',
     '',
     '数据目录',
     '  resources\\app\\data\\（sessions.json、known_hosts.json、logs\\）',
