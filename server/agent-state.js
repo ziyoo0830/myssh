@@ -188,6 +188,13 @@ export function createTracker() {
 }
 
 /** 去掉 TUI 的边框、转圈和提示符号，留出正文 */
+/** 只去掉盒子边框，保留 `❯` 这类选择标记（解析选项要用） */
+function stripBox(line) {
+  return String(line || '')
+    .replace(/^[\s│╭╮╰╯├┤┌┐└┘─┬┴┼]+/, '')
+    .replace(/[\s│╭╮╰╯├┤┌┐└┘─┬┴┼]+$/, '');
+}
+
 function cleanBox(line) {
   return String(line || '')
     .replace(/^[\s│╭╮╰╯├┤┌┐└┘─┬┴┼]+/, '')
@@ -236,6 +243,8 @@ export function extractQuestion(preview) {
       .replace(/^❓\s*Clarify\s*/, '')
       .replace(/\s+\d+(\.\d+)?s\s*$/, '') // 去掉尾部计时
       .trim();
+    // 只剩一个提示符（`? ❯` 清掉后剩 `❯`）就不要了
+    if (/^[?？❯›>❓\s]*$/.test(text)) continue;
     if (!text) continue;
     parts.push(text);
     if (parts.join(' ').length > 140) break;
@@ -251,7 +260,9 @@ export function extractChoices(preview) {
   const out = [];
   const seen = new Set();
   for (const raw of String(preview || '').split('\n')) {
-    const m = raw.match(/([❯›>]?)\s*(\d+)\.\s+(.+?)\s*$/);
+    // 选项行常带边框：`│ ❯ 1. 确认，执行 (Recommended)  │`
+    const line = stripBox(raw);
+    const m = line.match(/^([❯›>]?)\s*(\d+)\.\s+(.+?)\s*$/);
     if (!m) continue;
     const index = Number(m[2]);
     if (!Number.isFinite(index) || index < 1 || index > 9 || seen.has(index)) continue;

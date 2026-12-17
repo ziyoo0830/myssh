@@ -216,7 +216,7 @@ export async function runProbe(session) {
 /** 每个 tmux 会话最近几行画面 */
 function previewOf(ctx, name) {
   const lines = (ctx.previews[name] || []).filter((l) => l.trim());
-  return lines.slice(-8).join('\n');
+  return lines.slice(-24).join('\n');
 }
 
 function stateOf(preview, cpu, running) {

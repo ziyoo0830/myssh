@@ -4,6 +4,7 @@ import {
   bindPaneSession,
   closeDialog,
   confirm as confirmDialog,
+  getState,
   splitPane,
   toast,
   useApp,
@@ -107,7 +108,20 @@ async function postAction(action, payload) {
 export default function AgentStatusDialog({ dialog }) {
   useApp();
   const pane = activePane();
-  const host = (pane && pane.session && pane.session.host) || '';
+  /*
+   * 默认跟随「当前窗格」的主机：不同服务器上的 agent 名字各不相同，
+   * 但同一个窗口里可能同时连着好几台，所以再给一个主机切换条。
+   */
+  const hosts = useMemo(() => {
+    const list = [];
+    const tab = getState().tabs.find((t) => t.id === getState().activeTabId);
+    for (const p of (tab && tab.panes) || []) {
+      const h = p.session && p.session.host;
+      if (h && !list.some((x) => x.host === h)) list.push({ host: h, label: p.session.name || h });
+    }
+    return list;
+  }, []);
+  const [host, setHost] = useState(() => (pane && pane.session && pane.session.host) || '');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -516,6 +530,22 @@ export default function AgentStatusDialog({ dialog }) {
       }
     >
       {error && <div className="hermes-error">{error}</div>}
+      {hosts.length > 1 && (
+        <div className="hermes-hosts">
+          <span className="hermes-hosts-label">主机</span>
+          {hosts.map((item) => (
+            <button
+              key={item.host}
+              type="button"
+              className={`hermes-host${item.host === host ? ' active' : ''}`}
+              title={item.host}
+              onClick={() => setHost(item.host)}
+            >
+              {item.host}
+            </button>
+          ))}
+        </div>
+      )}
       {!error && notifyState !== 'granted' && (
         <div className="hermes-notify-tip">
           <span>桌面通知没开：agent 干完或等你确认时，切走窗口就收不到提醒。</span>

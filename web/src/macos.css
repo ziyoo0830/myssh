@@ -1445,3 +1445,13 @@ html[data-theme='dark'] {
 .overlay .dialog.dialog--min { height: auto; }
 .overlay .dialog.dialog--min .dialog-title { height: 42px; }
 .overlay .dialog.dialog--max .dialog-body { padding: 14px 16px 8px; }
+
+/* 面板：主机切换条（默认跟随当前窗格） */
+.hermes-hosts { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.hermes-hosts-label { font-size: 11px; color: var(--text-3); }
+.hermes-host {
+  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--hairline);
+  background: var(--panel); color: var(--text-2); font-size: 11px; cursor: pointer;
+}
+.hermes-host:hover { color: var(--text-1); background: var(--panel-hover); }
+.hermes-host.active { background: #0a84ff; border-color: #0a84ff; color: #fff; }
