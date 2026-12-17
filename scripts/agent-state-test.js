@@ -48,6 +48,26 @@ check('真实画面：干活中（盲文转圈 + 反思）→ 工作中', classi
 check('真实画面：干完了（提示符 + 计时停住）→ 空闲', classify({ preview: HERMES_IDLE, cpu: 0, changed: true }).state, 'idle');
 check('干完那一刻即使画面有变化也要判空闲', classify({ preview: HERMES_IDLE, cpu: 0, changed: true }).state, 'idle');
 
+
+console.log('[1c] 真实 hermes 确认框（2026-12-17 实测）');
+const HERMES_ASK = [
+  '│ ▸ 确认执行吗？将运行：mkdir -p /tmp/myssh-agent-test │',
+  '│ ❯ 1. 确认执行 (Recommended)                          │',
+  '│ 2. 取消                                              │',
+  '│ 3. 其他（输入你的回答）                              │',
+  '  ↑/↓ 选择，Enter 锁定，Tab 下一个问题  (504s)',
+  '── ⠸ ❓ 确认执行吗？将运行：mkdir -p /tmp/myssh-agent-test',
+  '? ❯ ',
+  ' ☤ sensenova-6.8-flash-lite · 49.7K/262.1K · 19%',
+].join('\n');
+const HERMES_WORKING = [
+  '── ⠏ 工作中… · 4s ───────────── 说明计划并等待继续 ─',
+  ' ☤ ❯ 输入以引导本轮 · Tab 排到之后',
+  ' ☤ sensenova-6.8-flash-lite · 47.4K/262.1K · 18%',
+].join('\n');
+check('确认框 → 等待输入（不能被转圈误判成工作中）', classify({ preview: HERMES_ASK, cpu: 0.2, changed: true }).state, 'blocked');
+check('普通干活画面 → 工作中', classify({ preview: HERMES_WORKING, cpu: 0.2, changed: true }).state, 'working');
+
 console.log('[2] 跃迁事件');
 const tracker = createTracker();
 const base = { running: true, cpu: 0 };

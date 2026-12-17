@@ -86,7 +86,8 @@ await page.keyboard.up('Control');
 await sleep(2500);
 const t2 = await termText();
 check('提示已保存到 /tmp', /已把 120 行文字保存到服务器 \/tmp\/paste-/.test(t2), (t2.match(/\[已把[^\]]*\]/) || [''])[0]);
-check('贴进输入行的路径带 # 注释', /# \/tmp\/paste-\w+\.txt/.test(t2));
+check('屏幕留下 # 注释行', /# \/tmp\/paste-\w+\.txt/.test(t2));
+check('自动回车后回到提示符', /\$\s*$|❯|>\s*$/.test(t2.trim().split('\n').filter(Boolean).pop() || ''));
 check('没有把 120 行刷进终端', !t2.includes('line-119'));
 
 console.log('[3] 剪贴板文件上传到 /tmp');
@@ -108,7 +109,7 @@ await page.keyboard.up('Control');
 await sleep(3000);
 const t3 = await termText();
 check('提示已上传到 /tmp', /\[已上传到服务器\] \/tmp\/clip\.txt/.test(t3), (t3.match(/\[已上传[^\]]*\]/) || [''])[0]);
-check('贴进输入行的路径带 # 注释', /# \/tmp\/clip\.txt/.test(t3));
+check('屏幕留下 # 注释行', /# \/tmp\/clip\.txt/.test(t3));
 
 const list = await page.evaluate(async () => {
   const t = window.__mysshTerminalForTest;

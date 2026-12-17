@@ -1582,10 +1582,10 @@ export class TerminalSession {
     if (!uploaded.length) return;
     this.writeLine(`\x1b[36m[已上传到服务器] ${uploaded.join('  ')}\x1b[0m`);
     /*
-     * 贴在输入行前面加 # 当注释：用户直接回车不会把路径当成命令执行
-     * （要用的时候删掉开头的 # 即可）。
+     * 贴在输入行前面加 # 当注释，然后自动回车把它执行掉：
+     * 注释不会运行任何东西，回显出来当记录，用户拿到一个干净的提示符。
      */
-    if (this.term && !this.disposed) this.term.paste(`# ${uploaded.join(' ')}`);
+    this.pasteAsComment(`# ${uploaded.join(' ')}`);
   }
 
   /** 把本地文件分块传到服务器 /tmp，返回远端路径 */
@@ -1637,8 +1637,32 @@ export class TerminalSession {
     const note = `[已把 ${lines} 行文字保存到服务器 ${target}]`;
     this.writeLine(`\x1b[36m${note}\x1b[0m`);
     this._notify(`大段文字已保存到 ${target}`);
-    // 同样加注释前缀，避免回车直接执行这个路径
-    if (this.term && !this.disposed) this.term.paste(`# ${target}`);
+    // 同样加注释前缀，并自动回车，把提示符还给用户
+    this.pasteAsComment(`# ${target}`);
+  }
+
+  /**
+   * 把一行注释贴到输入行并自动回车：
+   * shell 把 # 开头的整行当注释，不会有任何副作用，
+   * 回显留在屏幕当记录，用户直接得到一个新的提示符。
+   */
+  pasteAsComment(line) {
+    if (!this.term || this.disposed) return;
+    /*
+     * agent 的 TUI 输入框不认 # 注释：自动回车会把整行当成消息发过去，
+     * 所以这类窗格只在屏幕上留一行说明，不往远端发任何东西。
+     */
+    const name = String((this.session && this.session.name) || '');
+    if (/^hermes-/.test(name)) {
+      // 不写进终端画面：TUI 会重绘，写进去只会把画面搞乱
+      this._notify(`文件在服务器 ${line.replace(/^#\s*/, '')}（agent 窗格不自动发送）`);
+      return;
+    }
+    this.term.paste(line);
+    setTimeout(() => {
+      if (this.disposed) return;
+      this.send({ type: 'input', data: '\r' });
+    }, 120);
   }
 
   selectAll() {

@@ -394,6 +394,11 @@ class DemoShell {
       this.prompt();
       return;
     }
+    // 和 bash 一样：以 # 开头的整行是注释，什么也不做
+    if (line.startsWith('#')) {
+      this.prompt();
+      return;
+    }
     const [cmd, ...args] = line.split(/\s+/);
     const arg = args.join(' ');
     switch (cmd) {

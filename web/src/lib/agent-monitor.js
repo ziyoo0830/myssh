@@ -1,30 +1,46 @@
 /**
  * Agent 后台监控。
  *
- * 只要当前有窗格跑着 hermes-*，就定期探测远端状态；
- * 当某个已经打开的 agent 从「工作中」变成「空闲/等你确认/出错」时，
- * 在它自己的窗格里弹一条提示（参考 herdr2 的窗口内提醒）。
+ * 只要当前有窗格连着某台主机，就定期扫描这台主机上的所有 agent；
+ * 状态跃迁时自动汇报：
+ *   - 干完了（回到输入状态）→ 提醒你可以派下一个任务
+ *   - 等你确认（确认框）    → 提醒你需要介入
+ *   - 出错了               → 提醒你去看
+ * 提示同时出现在：窗格内提示条（如果这个 agent 就在某个窗格里）+ 全局 toast + 系统通知。
  */
 import { createTracker } from './agent-state.js';
-import { findPanesBySession, getState, showAgentNotice } from '../store.js';
+import { findPanesBySession, getState, showAgentNotice, toast } from '../store.js';
 
 const TEXT = {
-  finished: (name) => `${name} 干完了，回到输入状态`,
+  finished: (name) => `${name} 干完了，等你派下一个任务`,
   blocked: (name) => `${name} 在等你确认`,
   errored: (name) => `${name} 出错了`,
 };
 
-/** 有 hermes 窗格的主机（没有就不探测，避免无谓的 SSH） */
+/** 有窗格的主机（同一台机器只扫一次，避免无谓的 SSH） */
 function watchedHosts() {
   const hosts = new Set();
   for (const tab of getState().tabs) {
     for (const pane of tab.panes) {
       const session = pane.session;
-      if (!session || !session.host) continue;
-      if (/^hermes-/.test(session.name || '')) hosts.add(session.host);
+      if (session && session.host) hosts.add(session.host);
     }
   }
   return [...hosts];
+}
+
+function notify(kind, agent) {
+  if (typeof window === 'undefined' || typeof window.Notification !== 'function') return;
+  if (window.Notification.permission !== 'granted') return;
+  const last = String(agent.preview || '').split('\n').filter((l) => l.trim()).pop() || '';
+  try {
+    new window.Notification(`hermes-${agent.name}`, {
+      body: `${TEXT[kind] ? TEXT[kind](agent.label || agent.name) : agent.state}${last ? `\n${last.slice(0, 80)}` : ''}`,
+      silent: false,
+    });
+  } catch {
+    /* ignore */
+  }
 }
 
 export function startAgentMonitor() {
@@ -50,22 +66,28 @@ export function startAgentMonitor() {
           const agentsIn = json.agents || [];
           const { events } = tracker.update(agentsIn.map((a) => ({ ...a, name: a.id })));
           for (const event of events) {
+            // 开始干活不用打扰
             if (event.kind === 'started') continue;
             const agent = agentsIn.find((a) => a.id === event.name) || {};
+            const label = agent.label || agent.name || event.name;
+            const text = TEXT[event.kind] ? TEXT[event.kind](label) : `${label}: ${event.state}`;
+            const detail =
+              String(agent.preview || '')
+                .split('\n')
+                .filter((l) => l.trim())
+                .pop() || '';
+
+            toast(`${text}（${host}）`);
+            notify(event.kind, agent);
+
+            // 这个 agent 正在某个窗格里 → 再弹窗格内提示
             const panes = findPanesBySession(host, agent.tmuxSession);
             for (const { pane } of panes) {
-              showAgentNotice(pane.id, {
-                kind: event.kind,
-                text: TEXT[event.kind] ? TEXT[event.kind](agent.label || agent.name) : `${agent.label || event.name}: ${event.state}`,
-                detail: String(agent.preview || '')
-                  .split('\n')
-                  .filter((l) => l.trim())
-                  .pop() || '',
-              });
+              showAgentNotice(pane.id, { kind: event.kind, text, detail });
             }
           }
-        } catch (err) {
-          console.debug('[monitor] error', String(err && err.message));
+        } catch {
+          /* 单台主机失败不影响其它主机 */
         }
       }
     } finally {

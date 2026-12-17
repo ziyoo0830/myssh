@@ -21,6 +21,7 @@ const MARK = {
   sessions: '@@SESSIONS',
   procs: '@@PROCS',
   panes: '@@PANES',
+  cpu: '@@CPU',
   preview: '@@PREVIEW',
   end: '@@END',
 };
@@ -35,6 +36,22 @@ const PROBE_SCRIPT = [
   'ps -eo pid,pcpu,etimes,args 2>/dev/null | grep -E "hermes-agent/.hermes/bin/hermes|$BIN/(hermes|agent[0-9]+)" | grep -v grep',
   `echo ${MARK.panes}`,
   'tmux list-panes -a -F "#{session_name}|#{pane_pid}|#{pane_current_command}" 2>/dev/null',
+  /*
+   * ps 的 pcpu 是「进程生命周期平均值」，agent 干完活后还会挂着很高的旧值，
+   * 所以这里采样两次 /proc/<pid>/stat 自己算瞬时占用。
+   */
+  `echo ${MARK.cpu}`,
+  'HZ=$(getconf CLK_TCK 2>/dev/null || echo 100)',
+  'echo "H $HZ"',
+  'PIDS=$(ps -eo pid,args 2>/dev/null | grep -E "hermes-agent/.hermes/bin/hermes|$BIN/(hermes|agent[0-9]+)" | grep -v grep | grep -v "tmux new" | awk "{print \\$1}")',
+  'for p in $PIDS; do echo "B $p $(awk "{print \\$14+\\$15}" /proc/$p/stat 2>/dev/null)"; done',
+  'sleep 0.6',
+  'for p in $PIDS; do',
+  '  T=$(awk "{print \\$14+\\$15}" /proc/$p/stat 2>/dev/null)',
+  '  PP=$(awk "/^PPid:/{print \\$2}" /proc/$p/status 2>/dev/null)',
+  '  C=$(tr "\\000" " " < /proc/$p/cmdline 2>/dev/null)',
+  '  echo "A $p $T $PP $C"',
+  'done',
   `echo ${MARK.preview}`,
   'tmux ls -F "#{session_name}" 2>/dev/null | head -20 | while read -r s; do',
   '  echo "~~$s"',
@@ -80,7 +97,7 @@ function sections(raw) {
     const start = raw.indexOf(name);
     if (start < 0) return '';
     const after = raw.slice(start + name.length);
-    const next = after.search(/@@(PROFILES|SESSIONS|PROCS|PANES|PREVIEW|END)/);
+    const next = after.search(/@@(PROFILES|SESSIONS|PROCS|PANES|CPU|PREVIEW|END)/);
     return next < 0 ? after : after.slice(0, next);
   };
   return {
@@ -124,6 +141,56 @@ function sections(raw) {
         const [session, pid, command] = line.split('|');
         return { session, pid: Number(pid), command: command || '' };
       }),
+    /*
+     * 瞬时 CPU：探测脚本采样两次 /proc/<pid>/stat，这里算差值。
+     * 返回值形如 { pid: 23.4 }。
+     */
+    cpuByPid: (() => {
+      const before = new Map();
+      const after = new Map();
+      const profiles = new Map();
+      const parents = new Map();
+      let hz = 100;
+      for (const line of get(MARK.cpu).split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const parts = trimmed.split(/\s+/);
+        if (parts[0] === 'H') {
+          hz = Number(parts[1]) || 100;
+        } else if (parts[0] === 'B') {
+          before.set(Number(parts[1]), Number(parts[2]) || 0);
+        } else if (parts[0] === 'A') {
+          const pid = Number(parts[1]);
+          after.set(pid, Number(parts[2]) || 0);
+          parents.set(pid, Number(parts[3]) || 0);
+          const cmd = parts.slice(4).join(' ');
+          const byFlag = cmd.match(/-p\s+([A-Za-z0-9_-]+)/);
+          const byPath = cmd.match(/\/(hermes|agent[0-9]+)(?:\s|$)/);
+          profiles.set(pid, byFlag ? byFlag[1] : byPath ? byPath[1] : '');
+        }
+      }
+      const out = {};
+      for (const [pid, ticks] of after) {
+        const prev = before.get(pid);
+        if (prev === undefined) continue;
+        // ticks 是 USER_HZ 单位，采样间隔 0.6 秒
+        out[pid] = Math.max(0, ((ticks - prev) / hz / 0.6) * 100);
+      }
+      /*
+       * 真正的计算在子进程里（hermes 的 python），
+       * 所以按 profile 汇总时要把它的直接子进程也算进来。
+       */
+      const totalByProfile = {};
+      for (const [pid, cpu] of Object.entries(out)) {
+        const profile = profiles.get(Number(pid));
+        if (!profile) continue;
+        totalByProfile[profile] = (totalByProfile[profile] || 0) + cpu;
+        for (const [childPid, parentPid] of parents) {
+          if (parentPid === Number(pid) && out[childPid]) totalByProfile[profile] += out[childPid];
+        }
+      }
+      return { byPid: out, profileOf: Object.fromEntries(profiles), totalByProfile };
+    })(),
     previews: (() => {
       const map = {};
       let current = null;
@@ -153,7 +220,7 @@ function previewOf(ctx, name) {
 }
 
 function stateOf(preview, cpu, running) {
-  return classify({ preview, cpu, running, changed: false }).state;
+  return classify({ preview, cpu, running, changed: false });
 }
 
 /* ───────────────────────── 提供方注册表 ───────────────────────── */
@@ -187,6 +254,10 @@ export const PROVIDERS = [
         const proc = ctx.procs.find((p) => p.profile === name) || null;
         const preview = previewOf(ctx, tmuxName);
         const running = Boolean(sess) || Boolean(proc);
+        // 瞬时 CPU（含子进程），比 ps 的平均值可靠
+        const live = ctx.cpuByPid && ctx.cpuByPid.totalByProfile ? ctx.cpuByPid.totalByProfile[name] : undefined;
+        const cpu = live !== undefined ? live : proc ? proc.cpu : 0;
+        const verdict = running ? stateOf(preview, cpu, true) : { state: 'offline', reason: '没有进程也没有 tmux 会话' };
         return {
           id: `hermes:${name}`,
           provider: 'hermes',
@@ -198,9 +269,10 @@ export const PROVIDERS = [
           attached: Boolean(sess && sess.attached),
           running,
           pid: proc ? proc.pid : null,
-          cpu: proc ? proc.cpu : 0,
+          cpu: Math.round(cpu * 10) / 10,
           uptimeSeconds: proc ? proc.etimes : null,
-          state: running ? stateOf(preview, proc ? proc.cpu : 0, true) : 'offline',
+          state: verdict.state,
+          reason: verdict.reason,
           preview,
           lastActivity: sess ? sess.activity : null,
         };
