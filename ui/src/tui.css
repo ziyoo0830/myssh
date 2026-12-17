@@ -408,6 +408,18 @@ html[data-theme='tui'] .pane-notice {
   color: var(--text);
 }
 
+/* 会话结束重启条：TUI 下同样方角、描边，重启按钮用绿字黑底 */
+html[data-theme='tui'] .pane-restart {
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+  color: var(--text);
+}
+html[data-theme='tui'] .pane-restart-btn {
+  background: var(--accent);
+  color: #000;
+}
+
 /* ---------- 窗格右上角：状态 + 时长（idle 8s） ---------- */
 /* 直接并进已有的 pane-host / pane-agent 那一行，不额外占高度 */
 html[data-theme='tui'] .pane .pane-agent-time {

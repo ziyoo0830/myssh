@@ -488,7 +488,7 @@ export class TerminalSession {
     this.closeWs();
     this._rejectPending('连接已重置');
     this.paneId = null;
-    this._update({ paneId: null });
+    this._update({ paneId: null, canRestart: false });
     this.status = 'idle';
     this.connect();
   }
@@ -565,12 +565,19 @@ export class TerminalSession {
         this.handleHostKey(msg).catch(() => {});
         break;
       case 'error':
-        this.writeLine(`\x1b[1;31m${msg.message || '连接失败'}\x1b[0m`);
-        this.setStatus('error');
         if (msg.code === 'pane_not_found') {
+          // 服务端窗格已不存在（例如应用重启）：退化为新建会话，不打扰用户
           this.paneId = null;
           this._update({ paneId: null });
+          this.setStatus('connecting');
+          setTimeout(() => {
+            if (this.disposed) return;
+            this.restart();
+          }, 80);
+          break;
         }
+        this.writeLine(`\x1b[1;31m${msg.message || '连接失败'}\x1b[0m`);
+        this.setStatus('error');
         break;
       case 'closed':
         this._rejectPending(msg.reason || '连接已关闭');
@@ -579,7 +586,11 @@ export class TerminalSession {
           this.setStatus('disconnected');
         }
         this.paneId = null;
-        this._update({ paneId: null });
+        this._update({
+          paneId: null,
+          /* 带 startCommand 的保活会话（tmux attach hermes）退出后允许一键重启 */
+          ...(msg.canRestart ? { canRestart: true } : { canRestart: false }),
+        });
         this.closeWs();
         break;
       case 'log':
@@ -752,7 +763,7 @@ export class TerminalSession {
   async handleHostKey(msg) {
     if (msg.action === 'added') {
       this._notify(
-        `首次连接 ${msg.id}，已记录主机密钥 ${String(msg.fingerprint || '').slice(0, 22)}…`
+        `首次连接 ${msg.id}，已记录 ${msg.keyType || 'SSH'} 主机密钥 ${String(msg.fingerprint || '').slice(0, 22)}…`
       );
       return;
     }
@@ -762,6 +773,11 @@ export class TerminalSession {
     }
     if (msg.action !== 'mismatch') return;
 
+    // 恢复指引：让用户删掉旧的 known_hosts 记录（或手动核对）
+    const [host, port] = String(msg.id || '').split(':');
+    const recover = port
+      ? `ssh-keygen -R "${host}" -p ${port}`
+      : `ssh-keygen -R "${host}"`;
     let ok = false;
     try {
       ok = await this._confirmFn({
@@ -771,7 +787,8 @@ export class TerminalSession {
           '可能存在中间人攻击。<br><br>' +
           `记录：<span class="mono">${escapeHtml(msg.known)}</span><br>` +
           `当前：<span class="mono">${escapeHtml(msg.fingerprint)}</span><br><br>` +
-          '确认这是目标服务器并信任新密钥吗？',
+          '确认这是目标服务器并信任新密钥吗？<br><br>' +
+          `如需彻底清除旧记录（下次连接重新提示）：<span class="mono">${escapeHtml(recover)}</span>`,
         danger: true,
         okLabel: '信任并重连',
         cancelLabel: '取消',

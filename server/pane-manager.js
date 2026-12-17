@@ -413,7 +413,12 @@ export function createPane(config, opts = {}) {
       stream.on('close', () => {
         if (pane.status !== 'closed') {
           pane.status = 'closed';
-          pane.send({ type: 'closed', reason: '远程会话已结束' });
+          const canRestart = Boolean(config.startCommand);
+          pane.send({
+            type: 'closed',
+            reason: '远程会话已结束',
+            ...(canRestart ? { canRestart: true } : {}),
+          });
         }
       });
       if (config.logging && config.logging.enabled) pane.setLogging(true).catch(() => {});
@@ -432,7 +437,12 @@ export function createPane(config, opts = {}) {
   c.on('close', () => {
     if (pane.status !== 'closed' && pane.status !== 'error') {
       pane.status = 'closed';
-      pane.send({ type: 'closed', reason: '连接已断开' });
+      const canRestart = Boolean(config.startCommand);
+      pane.send({
+        type: 'closed',
+        reason: '连接已断开',
+        ...(canRestart ? { canRestart: true } : {}),
+      });
     }
   });
 

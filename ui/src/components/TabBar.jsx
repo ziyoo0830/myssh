@@ -32,6 +32,8 @@ export default function TabBar() {
         const agent = tabAggregateAgent(tab);
         const activePane = tab.panes.find((p) => p.id === tab.activePaneId) || tab.panes[0];
         const attention = agent && (agent.state === 'blocked' || agent.state === 'done');
+        /* 连接点：连接状态优先；agent 状态覆盖空闲时的颜色，让状态更醒目 */
+        const dotState = agent && agent.state && agent.state !== 'idle' ? agent.state : activePane ? activePane.status : 'idle';
         return (
           <div
             key={tab.id}
@@ -51,8 +53,13 @@ export default function TabBar() {
             }}
           >
             <span
-              className={`tab-dot ${activePane ? activePane.status : 'idle'}`}
+              className={`tab-dot ${dotState}`}
               aria-hidden="true"
+              title={
+                agent && agent.state && agent.state !== 'idle'
+                  ? `代理：${STATE_LABEL[agent.state] || agent.state}`
+                  : undefined
+              }
             />
             <span className="tab-title">{tab.title}</span>
             {tab.panes.length > 1 && (

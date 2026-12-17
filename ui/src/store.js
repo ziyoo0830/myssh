@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 const SETTINGS_KEY = 'myssh.settings';
+const LAYOUT_KEY = 'myssh.layout';
 const listeners = new Set();
 const terminals = new Map();
 
@@ -141,6 +142,16 @@ export function subscribe(fn) {
 
 function emit() {
   for (const fn of listeners) fn();
+}
+
+/* 布局持久化防抖：emit 高频（终端数据不经过 store，但 agent 状态会），只存变化 */
+let layoutTimer = null;
+function schedulePersistLayout() {
+  if (layoutTimer) return;
+  layoutTimer = setTimeout(() => {
+    layoutTimer = null;
+    persistLayout();
+  }, 400);
 }
 
 export function setState(patch) {
@@ -504,6 +515,7 @@ function makePane(tab, session, opts = {}) {
     paneId: opts.paneId || null,
         name: opts.name || tab.title || (base ? tabName(base) : '新窗格'),
     status: opts.status || 'connecting',
+    canRestart: false,
     agent: null,
     agentViewed: false,
     logPath: null,
@@ -589,6 +601,7 @@ export function openSession(session, opts = {}) {
   tab.activePaneId = pane.id;
   state = { ...state, tabs: [...state.tabs, tab], activeTabId: id };
   emit();
+  schedulePersistLayout();
   return tab;
 }
 
@@ -607,6 +620,7 @@ export function activateTab(id) {
   const terminal = getTerminal(tab.activePaneId);
   if (terminal && terminal.markViewed) terminal.markViewed();
   updateTitle();
+  schedulePersistLayout();
 }
 
 export function activatePane(tabId, paneId) {
@@ -628,6 +642,7 @@ export function activatePane(tabId, paneId) {
   const terminal = getTerminal(paneId);
   if (terminal && terminal.markViewed) terminal.markViewed();
   updateTitle();
+  schedulePersistLayout();
 }
 
 export function splitPane(paneId, direction, options = {}) {
@@ -655,6 +670,7 @@ export function splitPane(paneId, direction, options = {}) {
   tab.activePaneId = next.id;
   state = { ...state, activeTabId: tab.id, tabs: state.tabs.map((t) => (t.id === tab.id ? tab : t)) };
       emit();
+      schedulePersistLayout();
       return next;
     }
 
@@ -670,6 +686,7 @@ export function splitPane(paneId, direction, options = {}) {
       tab.activePaneId = pane.id;
       state = { ...state, activeTabId: tab.id, tabs: state.tabs.map((t) => (t.id === tab.id ? tab : t)) };
       emit();
+      schedulePersistLayout();
     }
 
 export function setSplitSizes(tabId, splitId, sizes) {
@@ -684,6 +701,7 @@ export function setSplitSizes(tabId, splitId, sizes) {
   tab.layout = update(tab.layout);
   state = { ...state, tabs: state.tabs.map((t) => (t.id === tabId ? tab : t)) };
   emit();
+  schedulePersistLayout();
 }
 
 export function closePane(paneId) {
@@ -705,6 +723,7 @@ export function closePane(paneId) {
   state = { ...state, tabs: state.tabs.map((t) => (t.id === tab.id ? tab : t)) };
   emit();
   updateTitle();
+  schedulePersistLayout();
 }
 
 export function closeActivePane() {
@@ -730,6 +749,7 @@ export function closeTab(id) {
   state = { ...state, tabs, activeTabId };
   emit();
   updateTitle();
+  schedulePersistLayout();
 }
 
 export function closeOtherTabs() {
@@ -751,6 +771,7 @@ export function updatePane(paneId, patch) {
   state = { ...state, tabs: state.tabs.map((t) => (t.id === tab.id ? tab : t)) };
   emit();
   updateTitle();
+  schedulePersistLayout();
 }
 
 /** 在某个窗格里弹一条 agent 提示（干完了 / 等你确认 / 出错）。 */
@@ -845,6 +866,133 @@ export async function restorePanes() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 布局持久化（P0-2 会话/布局恢复）                                     */
+/* ------------------------------------------------------------------ */
+
+/** 把布局树里的 split 转成纯 JSON（去掉函数、保留 id/direction/children/sizes）。 */
+function serializeLayout(node) {
+  if (!node) return null;
+  if (node.type === 'leaf') return { type: 'leaf', paneId: node.paneId };
+  return {
+    type: 'split',
+    id: node.id,
+    direction: node.direction,
+    children: (node.children || []).map(serializeLayout),
+    sizes: node.sizes || null,
+  };
+}
+
+function serializePane(pane) {
+  return {
+    id: pane.id,
+    paneId: pane.paneId || null,
+    session: pane.session ? {
+      id: pane.session.id,
+      name: pane.session.name,
+      host: pane.session.host,
+      port: pane.session.port,
+      username: pane.session.username,
+      auth: pane.session.auth,
+      term: pane.session.term,
+      fontSize: pane.session.fontSize,
+      fontFamily: pane.session.fontFamily,
+      colorScheme: pane.session.colorScheme,
+      scrollback: pane.session.scrollback,
+      logging: pane.session.logging,
+      startCommand: pane.session.startCommand,
+    } : null,
+  };
+}
+
+/** 把当前 tabs 布局写入 localStorage，供下次启动恢复。 */
+export function persistLayout() {
+  try {
+    const tabs = state.tabs.map((tab) => ({
+      id: tab.id,
+      title: tab.title,
+      activePaneId: tab.activePaneId,
+      layout: serializeLayout(tab.layout),
+      panes: tab.panes.map(serializePane),
+    }));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ version: 1, tabs, activeTabId: state.activeTabId }));
+  } catch {
+    /* ignore */
+  }
+}
+
+function deserializeLayout(node, paneById) {
+  if (!node) return null;
+  if (node.type === 'leaf') {
+    const pane = paneById.get(node.paneId);
+    return pane ? { type: 'leaf', paneId: node.paneId } : null;
+  }
+  const children = (node.children || []).map((child) => deserializeLayout(child, paneById)).filter(Boolean);
+  if (!children.length) return null;
+  if (children.length === 1) return children[0];
+  return {
+    type: 'split',
+    id: node.id || 'split_' + Math.random().toString(36).slice(2, 8),
+    direction: node.direction === 'horizontal' || node.direction === 'vertical' ? node.direction : 'vertical',
+    children,
+    sizes: Array.isArray(node.sizes) && node.sizes.length === children.length
+      ? node.sizes
+      : children.map(() => 100 / children.length),
+  };
+}
+
+/** 启动时从 localStorage 恢复上次的 tabs/布局，并让每个窗格按需重连。 */
+export function restoreLayout() {
+  let raw;
+  try {
+    raw = localStorage.getItem(LAYOUT_KEY);
+  } catch {
+    return;
+  }
+  if (!raw) return;
+  let saved;
+  try {
+    saved = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  const tabs = Array.isArray(saved.tabs) ? saved.tabs : [];
+  if (!tabs.length) return;
+
+  const restored = [];
+  for (const savedTab of tabs) {
+    const panes = Array.isArray(savedTab.panes) ? savedTab.panes : [];
+    const first = panes[0];
+    const session = first && first.session ? first.session : null;
+    if (!session) continue;
+    const tab = openSession(session, { title: savedTab.title });
+    // 重建其余窗格 + 分屏布局
+    const paneById = new Map([[tab.panes[0].id, tab.panes[0]]]);
+    for (let i = 1; i < panes.length; i += 1) {
+      const p = panes[i];
+      const np = makePane(tab, p.session || session, { paneId: p.paneId || null });
+      tab.panes.push(np);
+      paneById.set(np.id, np);
+    }
+    tab.layout = deserializeLayout(savedTab.layout, paneById) || makeLeaf(tab.panes[0].id);
+    tab.activePaneId = tab.panes.find((p) => p.id === savedTab.activePaneId)?.id || tab.panes[0].id;
+    restored.push(tab);
+  }
+  if (!restored.length) return;
+  const active = restored.find((t) => t.id === saved.activeTabId) || restored[0];
+  state = { ...state, activeTabId: active.id };
+  emit();
+  // 服务端已连的窗格直接 attach，否则由 TerminalSession connect() 新建
+  for (const tab of restored) {
+    for (const pane of tab.panes) {
+      if (pane.paneId && pane.session) {
+        pane.paneId = pane.paneId;
+      }
+    }
+  }
+  toast(`已恢复 ${restored.length} 个标签页布局`);
+}
+
+/* ------------------------------------------------------------------ */
 /* init                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -854,5 +1002,6 @@ export async function init() {
   if (initialized) return;
   initialized = true;
   await loadSessions();
+  restoreLayout();
   await restorePanes();
 }

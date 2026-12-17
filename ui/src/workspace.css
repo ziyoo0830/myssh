@@ -122,6 +122,23 @@
   background: var(--muted);
 }
 
+/* Orca 语义状态点：agent 状态直接画在标签圆点上 */
+#tabbar .tab-dot.working {
+  background: var(--warning);
+  animation: ws-pulse 0.9s ease-in-out infinite;
+}
+#tabbar .tab-dot.blocked {
+  background: #ff9f0a;
+  box-shadow: 0 0 0 3px rgba(255, 159, 10, 0.2);
+}
+#tabbar .tab-dot.done {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.16);
+}
+#tabbar .tab-dot.idle {
+  background: var(--muted);
+}
+
 #tabbar .tab-split {
   display: inline-flex;
   align-items: center;

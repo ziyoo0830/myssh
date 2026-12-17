@@ -222,6 +222,22 @@ export default function TerminalPane({ tab, pane, active }) {
       }}
     >
       <div className="term-host" ref={hostRef} />
+      {pane.canRestart && (
+        <div className="pane-restart" role="status">
+          <Icon name="refresh" />
+          <span>会话已结束</span>
+          <button
+            type="button"
+            className="pane-restart-btn"
+            onClick={() => {
+              const session = sessionRef.current;
+              if (session && typeof session.restart === 'function') session.restart();
+            }}
+          >
+            重启
+          </button>
+        </div>
+      )}
       {notice && (
         <div className={`pane-notice ${notice.kind || 'finished'}`} role="status">
           <Icon
