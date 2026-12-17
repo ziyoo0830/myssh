@@ -22,6 +22,8 @@ function loadSettings() {
     // UI settings added by the Apple-style redesign
     menuCollapsed: false,
     theme: 'system',
+    // TUI 皮肤：连接时给本次会话注入 PS1（默认关闭，不改服务器文件）
+    tuiPrompt: false,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);

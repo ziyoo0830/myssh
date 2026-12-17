@@ -138,8 +138,8 @@ export class TerminalSession {
       fontFamily: '"JetBrains Mono", "Cascadia Mono", Consolas, "Courier New", monospace',
       fontSize: Number(session.fontSize) || 14,
       scrollback: Number(session.scrollback) || 5000,
-      // 配色固定为 SecureCRT 的 Traditional（白字黑底）
-      theme: themeOf('traditional'),
+      // TUI 皮肤下用绿字黑底，其它皮肤用会话自己的配色（默认 Traditional）
+      theme: themeOf(this.schemeName()),
       allowProposedApi: true,
       macOptionIsMeta: true,
       rightClickSelectsWord: false,
@@ -362,6 +362,9 @@ export class TerminalSession {
     this.manualClose = false;
     this.decoder = new TextDecoder('utf-8');
     this.replayPending = false;
+    /* 每次重连都重新决定要不要注入 TUI 提示符 */
+    this._tuiPromptArmed = false;
+    this._tuiPromptDone = false;
     this.term.reset();
     this.writeLine(
       `\x1b[1;33m正在${this.paneId ? '附加到' : '连接'} ${this.session.username}@${this.session.host}:${this.session.port} …\x1b[0m`
@@ -593,6 +596,7 @@ export class TerminalSession {
       this.setStatus('connected');
       this._reconnectAttempts = 0;
       this.sendStartCommand();
+      this.sendTuiPrompt();
     } else if (msg.status === 'connecting') {
       this.setStatus('connecting');
     } else if (msg.status === 'closed') {
@@ -618,6 +622,45 @@ export class TerminalSession {
     }, 600);
   }
 
+  /**
+   * 可选：连接后把本次会话的提示符换成 TUI 风格。
+   * 只 export PS1，不动服务器上的任何文件；默认关闭，且带 startCommand
+   * 的会话（tmux attach 等）不注入，免得命令打进 tmux 里。
+   */
+  sendTuiPrompt() {
+    const settings = getState().settings || {};
+    if (!settings.tuiPrompt || this.session.startCommand) return;
+    /*
+     * 连接状态到达时 shell 可能还没就绪，太早的输入会被丢掉。
+     * 正常时机由第一段真实输出触发（见 handleData），这里只做兜底。
+     */
+    clearTimeout(this._tuiPromptTimer);
+    this._tuiPromptArmed = false;
+    this._tuiPromptDone = false;
+    this._tuiPromptTimer = setTimeout(() => this.injectTuiPrompt(), 8000);
+  }
+
+  /** 真正投递一次，投完就结束（避免重复回显） */
+  injectTuiPrompt() {
+    if (this.disposed || this._tuiPromptDone) return;
+    this._tuiPromptDone = true;
+    clearTimeout(this._tuiPromptTimer);
+    this.send({ type: 'input', data: "export PS1='[\\u@\\h \\W]\\$ '\r" });
+  }
+
+  /** 当前终端配色：TUI 皮肤固定绿字黑底，其它皮肤用会话自己的配色 */
+  schemeName() {
+    const settings = getState().settings || {};
+    if (settings.theme === 'tui') return 'tui';
+    return this.session.colorScheme || 'traditional';
+  }
+
+  /** 切皮肤时立即刷新配色（xterm 支持运行时改 theme） */
+  applyScheme() {
+    if (!this.term) return;
+    this.term.options.theme = themeOf(this.schemeName());
+  }
+
   handleStatus(msg) {
     if (msg.state === 'connecting') {
       this.setStatus('connecting');
@@ -627,6 +670,7 @@ export class TerminalSession {
       this.setStatus('connected');
       this._reconnectAttempts = 0;
       this.sendStartCommand();
+      this.sendTuiPrompt();
       this._update({ info: this.info, connectedAt: this.connectedAt });
     } else if (msg.state === 'error') {
       this.setStatus('error');
@@ -647,7 +691,17 @@ export class TerminalSession {
   handleData(msg) {
     const bytes = this.base64ToBytes(msg.b64);
     // 非回放的输出说明对端正在干活（比如跑 find），用来点亮「工作中」图标
-    if (!msg.replay) this.markBusy();
+    if (!msg.replay) {
+      this.markBusy();
+      /*
+       * 第一段真实输出说明 shell 已经起来了，等提示符画完再注入 TUI PS1；
+       * 每个连接只注入一次，避免命令在终端里回显两遍。
+       */
+      if (this._tuiPromptTimer && !this._tuiPromptDone && !this._tuiPromptArmed) {
+        this._tuiPromptArmed = true;
+        setTimeout(() => this.injectTuiPrompt(), 1200);
+      }
+    }
     if (msg.replay) {
       this.write(this.decoder.decode(bytes, { stream: true }));
     } else if (this.sentry) {

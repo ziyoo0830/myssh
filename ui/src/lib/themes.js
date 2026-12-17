@@ -1,4 +1,30 @@
 export const COLOR_SCHEMES = {
+  tui: {
+    label: 'TUI（绿字黑底）',
+    theme: {
+      background: '#000000',
+      foreground: '#33ff66',
+      cursor: '#33ff66',
+      cursorAccent: '#000000',
+      selectionBackground: '#115522',
+      black: '#000000',
+      red: '#ff5f5f',
+      green: '#33ff66',
+      yellow: '#e5e510',
+      blue: '#5fafff',
+      magenta: '#d670d6',
+      cyan: '#29b8db',
+      white: '#c9d6c4',
+      brightBlack: '#5f6f5f',
+      brightRed: '#ff8787',
+      brightGreen: '#66ff99',
+      brightYellow: '#f5f543',
+      brightBlue: '#79c0ff',
+      brightMagenta: '#ff9ee0',
+      brightCyan: '#5fe0e0',
+      brightWhite: '#ffffff',
+    },
+  },
   traditional: {
     label: 'Traditional（白字黑底）',
     theme: {

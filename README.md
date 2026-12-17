@@ -17,7 +17,9 @@
 
 **终端**
 
-- xterm.js 256 色，固定 SecureCRT Traditional 配色（白字黑底），字体 JetBrains Mono
+- xterm.js 256 色，默认 SecureCRT Traditional 配色（白字黑底），字体 JetBrains Mono
+- **TUI 皮肤**（偏好设置里切换）：黑底方角、等宽字体，终端自动改用绿字黑底（#33ff66），每个窗格顶部多一行 `[agent 名] working 3m` 状态栏
+- 可选「连接时注入 TUI 提示符」：只对本次会话 `export PS1='[\u@\h \W]\$ '`，不改服务器文件；带启动命令（tmux attach 等）的会话不注入
 - 左右 / 上下分屏，最多 8 个窗格，分隔线可拖动调比例
 - 每个窗格右上角显示 **当前连接** 和 **代理状态图标**（工作中 / 等待 / 空闲 / 完成 / 异常）
 - 查找、复制粘贴、链接点击、字号缩放、会话日志

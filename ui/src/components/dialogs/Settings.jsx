@@ -68,6 +68,23 @@ export default function SettingsDialog({ dialog }) {
           ))}
         </div>
       </div>
+
+      <div className="settings-group">
+        <div className="settings-group-title">TUI</div>
+        <label className="settings-row" htmlFor="setTuiPrompt">
+          <span className="settings-label">
+            连接时注入 TUI 提示符
+            <small>只对本次会话 export PS1，不改服务器文件；带启动命令（tmux attach 等）的会话不注入</small>
+          </span>
+          <input
+            id="setTuiPrompt"
+            type="checkbox"
+            className="settings-switch"
+            checked={Boolean(settings.tuiPrompt)}
+            onChange={(event) => patch({ tuiPrompt: event.target.checked })}
+          />
+        </label>
+      </div>
     </DialogShell>
   );
 }

@@ -350,6 +350,58 @@ html[data-theme='tui'] .hermes-compose textarea {
 }
 
 /* ---------- 欢迎页 ---------- */
+/* 窗格顶部状态行： [hermes-agent2] working 3m */
+html[data-theme='tui'] .pane-tui-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-3);
+  user-select: none;
+}
+html[data-theme='tui'] .pane-tui-bar .pane-tui-name {
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme='tui'] .pane-tui-bar .pane-tui-state {
+  margin-left: auto;
+  white-space: nowrap;
+}
+html[data-theme='tui'] .pane-tui-bar .pane-tui-state.working {
+  color: var(--accent);
+}
+html[data-theme='tui'] .pane-tui-bar .pane-tui-state.blocked {
+  color: var(--warning);
+}
+html[data-theme='tui'] .pane-tui-bar .pane-tui-state.error {
+  color: var(--danger);
+}
+html[data-theme='tui'] .pane-tui-bar .pane-tui-state.offline,
+html[data-theme='tui'] .pane-tui-bar .pane-tui-state.connecting {
+  color: var(--text-3);
+}
+
+/* 给状态行让出 22px，xterm 会自动重新 fit */
+html[data-theme='tui'] .pane .term-host {
+  top: 22px;
+}
+html[data-theme='tui'] .pane .pane-actions {
+  top: 26px;
+}
+
+/* ---------- 欢迎页 ---------- */
 html[data-theme='tui'] #welcome .welcome-card,
 html[data-theme='tui'] #welcome .welcome-session {
   border-radius: 0;

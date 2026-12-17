@@ -231,11 +231,34 @@ try {
     return document.documentElement.getAttribute('data-theme');
   });
   check('偏好设置里能切到 TUI 皮肤', themeSwitched === 'tui', String(themeSwitched));
+  await sleep(700);
+  const tuiBars = await page.evaluate(() => document.querySelectorAll('.pane-tui-bar').length);
+  check('TUI 皮肤下窗格出现状态行', tuiBars > 0, String(tuiBars));
+  /* 状态行内容形如 [y3138@...] idle 12s */
+  const barText = await page.evaluate(() => {
+    const el = document.querySelector('.pane-tui-bar');
+    return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+  });
+  check('状态行是 [名字] 状态 时长 格式', /^\[.+\]\s*\w+\s+\d+[smh]/.test(barText), barText);
+
+  /* 打开「注入 TUI 提示符」后新开的会话应拿到 [user@host dir]$ */
+  const promptInjected = await page.evaluate(async () => {
+    const label = [...document.querySelectorAll('.dialog label')].find((el) =>
+      el.textContent.includes('连接时注入 TUI 提示符')
+    );
+    const box = label && label.querySelector('input[type="checkbox"]');
+    if (!box) return 'no-toggle';
+    if (!box.checked) box.click();
+    return 'armed';
+  });
+  check('偏好设置里有「注入 TUI 提示符」开关', promptInjected === 'armed', String(promptInjected));
   await page.evaluate(() => {
     const btn = [...document.querySelectorAll('.dialog button')].find((el) => el.textContent.trim() === '跟随系统');
     if (btn) btn.click();
   });
   await sleep(400);
+  const barsAfter = await page.evaluate(() => document.querySelectorAll('.pane-tui-bar').length);
+  check('切回「跟随系统」后状态行消失', barsAfter === 0, String(barsAfter));
   await closeAllDialogs(page);
 
   await page.keyboard.down('Control');
