@@ -134,6 +134,220 @@ function uploadToSftp() {
   }, 250);
 }
 
+/** 当前窗格没有可用终端时的统一提示 */
+function requireTerminal(ctx, message = '终端尚未就绪，请稍后再试') {
+  toast(ctx.pane ? message : '当前没有活动窗格');
+}
+
+/** 调用终端上的某个方法（不存在就忽略） */
+function callTerminal(ctx, method, ...args) {
+  const { terminal } = ctx;
+  if (terminal && typeof terminal[method] === 'function') {
+    terminal[method](...args);
+    return true;
+  }
+  return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* 会话 / 标签页                                                       */
+/* ------------------------------------------------------------------ */
+
+const SESSION_ACTIONS = {
+  'new-session': () => openDialog('properties', { session: null }),
+
+  'quick-connect': (ctx) => {
+    const prefill = selectedSession(ctx.s);
+    openDialog('quick-connect', {
+      prefill: prefill
+        ? { host: prefill.host, port: prefill.port, username: prefill.username, auth: prefill.auth }
+        : {},
+    });
+  },
+
+  'save-sessions': () => persistSessions().then(() => toast('会话列表已保存')),
+
+  'close-tab': (ctx) => {
+    if (ctx.s.activeTabId) closeTab(ctx.s.activeTabId);
+  },
+
+  'close-pane': () => closeActivePane(),
+  'close-all-tabs': () => closeAllTabs(),
+  'close-other-tabs': () => closeOtherTabs(),
+
+  exit: () => {
+    closeAllTabs();
+    toast('所有会话已断开。可以直接关闭浏览器标签页。');
+    try {
+      window.close();
+    } catch {
+      /* 浏览器可能拒绝关闭非脚本打开的标签页 */
+    }
+  },
+
+  connect: (ctx) => {
+    const session = selectedSession(ctx.s);
+    if (!session) {
+      toast('请先在会话管理器中选择一个会话');
+      return;
+    }
+    openSession({
+      ...session,
+      fontSize: session.fontSize || getState().settings.fontSize,
+      colorScheme: session.colorScheme || getState().settings.scheme,
+    });
+  },
+
+  disconnect: (ctx) => {
+    if (!callTerminal(ctx, 'disconnect')) requireTerminal(ctx);
+  },
+
+  reconnect: (ctx) => {
+    if (!callTerminal(ctx, 'reconnect')) requireTerminal(ctx);
+  },
+
+  'next-tab': () => cycleTab(1),
+  'prev-tab': () => cycleTab(-1),
+};
+
+/* ------------------------------------------------------------------ */
+/* 窗格布局                                                            */
+/* ------------------------------------------------------------------ */
+
+const LAYOUT_ACTIONS = {
+  'split-right': (ctx) => {
+    if (ctx.pane) splitPane(ctx.pane.id, 'row');
+    else toast('请先打开一个窗格');
+  },
+
+  'split-down': (ctx) => {
+    if (ctx.pane) splitPane(ctx.pane.id, 'column');
+    else toast('请先打开一个窗格');
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* 终端操作                                                            */
+/* ------------------------------------------------------------------ */
+
+const TERMINAL_ACTIONS = {
+  copy: (ctx) => callTerminal(ctx, 'copySelection'),
+  paste: (ctx) => callTerminal(ctx, 'pasteClipboard'),
+  'select-all': (ctx) => callTerminal(ctx, 'selectAll'),
+  find: (ctx) => callTerminal(ctx, 'toggleFind', true),
+  clear: (ctx) => callTerminal(ctx, 'clear'),
+
+  log: (ctx) => {
+    if (callTerminal(ctx, 'toggleLog')) return;
+    toast(ctx.pane ? '终端尚未就绪，请稍后再试' : '请先连接一个会话');
+  },
+
+  'run-script': (ctx) => {
+    if (!ctx.terminal) {
+      toast('请先打开一个会话');
+      return;
+    }
+    // 脚本就是一个文本文件，逐行发送到当前会话
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.accept = '.txt,.sh,.scr,.cmd,.log,text/plain';
+    picker.addEventListener('change', async () => {
+      const file = picker.files && picker.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        if (typeof ctx.terminal.runScript === 'function') {
+          ctx.terminal.runScript(text);
+          toast(`开始执行脚本：${file.name}`);
+        }
+      } catch (err) {
+        toast('读取脚本失败：' + (err && err.message ? err.message : err));
+      }
+    });
+    picker.click();
+  },
+
+  'stop-script': (ctx) => {
+    callTerminal(ctx, 'stopScript');
+    toast('已停止脚本');
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* 外观与视图                                                          */
+/* ------------------------------------------------------------------ */
+
+const VIEW_ACTIONS = {
+  'toggle-toolbar': () => setSettings({ showToolbar: !getState().settings.showToolbar }),
+  'toggle-status': () => setSettings({ showStatus: !getState().settings.showStatus }),
+  'toggle-menu': () => toggleMenuCollapsed(),
+
+  'theme-light': () => setTheme('light'),
+  'theme-dark': () => setTheme('dark'),
+  'theme-system': () => setTheme('system'),
+  'theme-crt': () => setTheme('crt'),
+
+  'cycle-theme': () => {
+    const current = getState().settings.theme || 'system';
+    setTheme(current === 'system' ? 'light' : current === 'light' ? 'dark' : 'system');
+  },
+
+  'font-larger': (ctx) => applyFontSize(paneFontBase(ctx) + 1),
+  'font-smaller': (ctx) => applyFontSize(paneFontBase(ctx) - 1),
+  'font-reset': () => applyFontSize(14),
+
+  fullscreen: () => toggleFullscreen(),
+};
+
+/** 字号增减的基准：当前窗格自己的字号，没有就用全局设置 */
+function paneFontBase(ctx) {
+  const own = ctx.pane && ctx.pane.session.fontSize;
+  return Number.isFinite(own) ? own : getState().settings.fontSize;
+}
+
+/* ------------------------------------------------------------------ */
+/* 面板与对话框                                                        */
+/* ------------------------------------------------------------------ */
+
+const DIALOG_ACTIONS = {
+  'known-hosts': () => openDialog('known-hosts'),
+  shortcuts: () => openDialog('shortcuts'),
+  'dock-help': () => openDialog('dock-help'),
+  settings: () => openDialog('settings'),
+  about: () => openDialog('about'),
+  properties: () => showProperties(),
+
+  sftp: () => toggleSftp(),
+  'sftp-upload': () => uploadToSftp(),
+  'agent-center': () => setSidePanel('agents'),
+};
+
+/* ------------------------------------------------------------------ */
+/* 分发                                                                */
+/* ------------------------------------------------------------------ */
+
+const HANDLERS = {
+  ...SESSION_ACTIONS,
+  ...LAYOUT_ACTIONS,
+  ...TERMINAL_ACTIONS,
+  ...VIEW_ACTIONS,
+  ...DIALOG_ACTIONS,
+};
+
+/** `dock-*` 四个动作只是把后缀写进设置 */
+const DOCK_ACTIONS = new Set(['dock-left', 'dock-right', 'dock-top', 'dock-bottom']);
+
+/** 供测试 / 调试：这个动作串有没有处理器（含动态前缀） */
+export function isKnownAction(action) {
+  if (!action) return false;
+  return DOCK_ACTIONS.has(action) || action.startsWith('scheme:') || Boolean(HANDLERS[action]);
+}
+
+/** 供测试：所有注册过的固定动作串 */
+export function knownActionNames() {
+  return Object.keys(HANDLERS);
+}
+
 /**
  * Run a legacy menu/toolbar action string (the same strings the pre-React app
  * dispatched from data-action attributes and menu definitions).
@@ -142,218 +356,19 @@ export function runAction(action) {
   if (!action) return;
   const s = getState();
   const pane = activePaneObj(s);
-  const terminal = terminalFor(pane);
+  const ctx = { s, pane, terminal: terminalFor(pane), action };
 
-  switch (action) {
-    case 'new-session':
-      openDialog('properties', { session: null });
-      break;
-    case 'quick-connect': {
-      const prefill = selectedSession(s);
-      openDialog('quick-connect', {
-        prefill: prefill
-          ? {
-              host: prefill.host,
-              port: prefill.port,
-              username: prefill.username,
-              auth: prefill.auth,
-            }
-          : {},
-      });
-      break;
-    }
-    case 'save-sessions':
-      persistSessions().then(() => toast('会话列表已保存'));
-      break;
-    case 'close-tab':
-      if (s.activeTabId) closeTab(s.activeTabId);
-      break;
-    case 'close-pane':
-      closeActivePane();
-      break;
-    case 'split-right':
-      if (pane) splitPane(pane.id, 'row');
-      else toast('请先打开一个窗格');
-      break;
-    case 'split-down':
-      if (pane) splitPane(pane.id, 'column');
-      else toast('请先打开一个窗格');
-      break;
-    case 'close-all-tabs':
-      closeAllTabs();
-      break;
-    case 'close-other-tabs':
-      closeOtherTabs();
-      break;
-    case 'exit':
-      closeAllTabs();
-      toast('所有会话已断开。可以直接关闭浏览器标签页。');
-      try {
-        window.close();
-      } catch {
-        /* browser may refuse to close a non-script-opened tab */
-      }
-      break;
-    case 'copy':
-      if (terminal && typeof terminal.copySelection === 'function') terminal.copySelection();
-      break;
-    case 'paste':
-      if (terminal && typeof terminal.pasteClipboard === 'function') terminal.pasteClipboard();
-      break;
-    case 'select-all':
-      if (terminal && typeof terminal.selectAll === 'function') terminal.selectAll();
-      break;
-    case 'find':
-      if (terminal && typeof terminal.toggleFind === 'function') terminal.toggleFind(true);
-      break;
-    case 'clear':
-      if (terminal && typeof terminal.clear === 'function') terminal.clear();
-      break;
-    case 'toggle-toolbar':
-      setSettings({ showToolbar: !getState().settings.showToolbar });
-      break;
-    case 'toggle-status':
-      setSettings({ showStatus: !getState().settings.showStatus });
-      break;
-    case 'dock-left':
-    case 'dock-right':
-    case 'dock-top':
-    case 'dock-bottom':
-      setSettings({ dock: action.slice(5) });
-      break;
-    case 'toggle-menu':
-      toggleMenuCollapsed();
-      break;
-    case 'theme-light':
-      setTheme('light');
-      break;
-    case 'theme-dark':
-      setTheme('dark');
-      break;
-    case 'theme-system':
-      setTheme('system');
-      break;
-    case 'theme-crt':
-      setTheme('crt');
-      break;
-    case 'run-script': {
-      if (!terminal) {
-        toast('请先打开一个会话');
-        break;
-      }
-      // 脚本就是一个文本文件，逐行发送到当前会话
-      const picker = document.createElement('input');
-      picker.type = 'file';
-      picker.accept = '.txt,.sh,.scr,.cmd,.log,text/plain';
-      picker.addEventListener('change', async () => {
-        const file = picker.files && picker.files[0];
-        if (!file) return;
-        try {
-          const text = await file.text();
-          if (typeof terminal.runScript === 'function') {
-            terminal.runScript(text);
-            toast(`开始执行脚本：${file.name}`);
-          }
-        } catch (err) {
-          toast('读取脚本失败：' + (err && err.message ? err.message : err));
-        }
-      });
-      picker.click();
-      break;
-    }
-    case 'stop-script': {
-      if (terminal && typeof terminal.stopScript === 'function') terminal.stopScript();
-      toast('已停止脚本');
-      break;
-    }
-    case 'cycle-theme': {
-      const current = getState().settings.theme || 'system';
-      const next = current === 'system' ? 'light' : current === 'light' ? 'dark' : 'system';
-      setTheme(next);
-      break;
-    }
-    case 'font-larger': {
-      const base = pane && Number.isFinite(pane.session.fontSize) ? pane.session.fontSize : getState().settings.fontSize;
-      applyFontSize(base + 1);
-      break;
-    }
-    case 'font-smaller': {
-      const base = pane && Number.isFinite(pane.session.fontSize) ? pane.session.fontSize : getState().settings.fontSize;
-      applyFontSize(base - 1);
-      break;
-    }
-    case 'font-reset':
-      applyFontSize(14);
-      break;
-    case 'fullscreen':
-      toggleFullscreen();
-      break;
-    case 'next-tab':
-      cycleTab(1);
-      break;
-    case 'prev-tab':
-      cycleTab(-1);
-      break;
-    case 'known-hosts':
-      openDialog('known-hosts');
-      break;
-    case 'shortcuts':
-      openDialog('shortcuts');
-      break;
-    case 'dock-help':
-      openDialog('dock-help');
-      break;
-    case 'settings':
-      openDialog('settings');
-      break;
-    case 'about':
-      openDialog('about');
-      break;
-    case 'log':
-      if (terminal && typeof terminal.toggleLog === 'function') terminal.toggleLog();
-      else if (pane) toast('终端尚未就绪，请稍后再试');
-      else toast('请先连接一个会话');
-      break;
-    case 'sftp':
-      toggleSftp();
-      break;
-    case 'sftp-upload':
-      uploadToSftp();
-      break;
-    case 'agent-center':
-      setSidePanel('agents');
-      break;
-    case 'properties':
-      showProperties();
-      break;
-    case 'connect': {
-      const session = selectedSession(s);
-      if (!session) {
-        toast('请先在会话管理器中选择一个会话');
-        break;
-      }
-      openSession({
-        ...session,
-        fontSize: session.fontSize || getState().settings.fontSize,
-        colorScheme: session.colorScheme || getState().settings.scheme,
-      });
-      break;
-    }
-    case 'disconnect':
-      if (terminal && typeof terminal.disconnect === 'function') terminal.disconnect();
-      else toast(pane ? '终端尚未就绪，请稍后再试' : '当前没有活动窗格');
-      break;
-    case 'reconnect':
-      if (terminal && typeof terminal.reconnect === 'function') terminal.reconnect();
-      else toast(pane ? '终端尚未就绪，请稍后再试' : '当前没有活动窗格');
-      break;
-    default:
-      if (action.startsWith('scheme:')) {
-        applyScheme(action.slice('scheme:'.length));
-        return;
-      }
-      break;
+  if (DOCK_ACTIONS.has(action)) {
+    setSettings({ dock: action.slice(5) });
+    return;
   }
+  if (action.startsWith('scheme:')) {
+    applyScheme(action.slice('scheme:'.length));
+    return;
+  }
+
+  const handler = HANDLERS[action];
+  if (handler) handler(ctx);
 }
 
 function schemeItems(s, pane) {

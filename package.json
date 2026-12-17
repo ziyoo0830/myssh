@@ -9,9 +9,13 @@
     "build:ui": "node scripts/build-ui.mjs",
     "build:electron": "node scripts/build-electron.mjs",
     "deploy": "node scripts/deploy-electron.mjs",
-    "test": "node scripts/agent-state-test.js",
+    "test": "node scripts/test-all.mjs",
+    "test:state": "node scripts/agent-state-test.js",
     "test:detect": "node scripts/agent-detect-test.js",
     "test:memory": "node scripts/memory-test.js",
+    "test:timers": "node scripts/terminal-timers-test.js",
+    "test:menu": "node scripts/menu-actions-test.js",
+    "test:sftp": "node scripts/sftp-ops-test.js",
     "test:electron": "node scripts/electron-test.mjs"
   },
   "dependencies": {

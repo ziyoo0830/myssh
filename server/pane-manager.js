@@ -5,6 +5,7 @@ import ssh2 from 'ssh2';
 import { ensureDataDirs, LOG_DIR } from './store.js';
 import { buildAuth, verifyHostKey } from './ssh-auth.js';
 import { mapError } from './ssh.js';
+import { createSftpOps } from './sftp-ops.js';
 
 const { Client } = ssh2;
 
@@ -18,7 +19,6 @@ export const MAX_BUFFER_BYTES = 1 * 1024 * 1024;
 export const MAX_TOTAL_BUFFER_BYTES = 24 * 1024 * 1024;
 /** Hard cap on concurrently open (not yet closed) server panes. */
 export const MAX_PANES = 32;
-const MAX_SFTP_FILE = 64 * 1024 * 1024;
 /** 分块上传上下文：uploadId -> 写入流（避免整文件读进内存） */
 const openUploads = new Map();
 const panes = new Map();
@@ -560,12 +560,6 @@ export async function waitAgentState(paneId, until = ['idle', 'done', 'blocked']
 
 /* ------------------------------ SFTP ------------------------------ */
 
-function call(fn, ...args) {
-  return new Promise((resolve, reject) => {
-    fn(...args, (err, result) => (err ? reject(err) : resolve(result)));
-  });
-}
-
 async function getSftp(pane) {
   if (pane.sftp) return pane.sftp;
   if (!pane.client) throw new Error('尚未建立 SSH 连接');
@@ -578,145 +572,18 @@ async function getSftp(pane) {
   });
 }
 
+/** 持久窗格的 SFTP 操作表（与普通会话共用实现，只是不带 uid/gid、不支持 chmod） */
+const SFTP_OPS = createSftpOps();
+
 async function handleSftp(pane, msg) {
   const op = String(msg.op || '');
   const base = { type: 'sftp', op, id: msg.id };
+  const reply = (payload) => pane.send({ ...base, ok: true, ...payload });
   try {
+    const handler = SFTP_OPS[op];
+    if (!handler) throw new Error(`不支持的 SFTP 操作：${op}`);
     const sftp = await getSftp(pane);
-    switch (op) {
-      case 'realpath': {
-        const p = await call(sftp.realpath.bind(sftp), msg.path || '.');
-        pane.send({ ...base, ok: true, path: p });
-        break;
-      }
-      case 'list': {
-        const dir = String(msg.path || '.');
-        const list = await call(sftp.readdir.bind(sftp), dir);
-        const entries = list
-          .map((e) => ({
-            name: e.filename,
-            longname: e.longname,
-            type: e.attrs && e.attrs.isDirectory() ? 'd' : e.attrs && e.attrs.isSymbolicLink() ? 'l' : '-',
-            size: Number((e.attrs && e.attrs.size) || 0),
-            mtime: Number((e.attrs && e.attrs.mtime) || 0) * 1000,
-            mode: Number((e.attrs && e.attrs.mode) || 0),
-          }))
-          .sort((a, b) => {
-            if ((a.type === 'd') !== (b.type === 'd')) return a.type === 'd' ? -1 : 1;
-            return a.name.localeCompare(b.name);
-          });
-        pane.send({ ...base, ok: true, path: dir, entries });
-        break;
-      }
-      case 'download': {
-        const file = String(msg.path || '');
-        if (!file) throw new Error('缺少文件路径');
-        const stream = sftp.createReadStream(file);
-        const chunks = [];
-        let size = 0;
-        let failed = null;
-        await new Promise((resolve, reject) => {
-          stream.on('data', (chunk) => {
-            if (failed) return;
-            size += chunk.length;
-            if (size > MAX_SFTP_FILE) {
-              failed = new Error('文件超过 64MB 限制');
-              stream.destroy();
-              return;
-            }
-            chunks.push(chunk);
-          });
-          stream.on('end', () => (failed ? reject(failed) : resolve()));
-          stream.on('error', (err) => reject(err));
-        });
-        pane.send({
-          ...base,
-          ok: true,
-          path: file,
-          name: path.posix.basename(file),
-          size,
-          data: Buffer.concat(chunks).toString('base64'),
-        });
-        break;
-      }
-      case 'upload': {
-        const file = String(msg.path || '');
-        const buf = Buffer.from(String(msg.data || ''), 'base64');
-        if (!file) throw new Error('缺少目标路径');
-        if (buf.length > MAX_SFTP_FILE) throw new Error('文件超过 64MB 限制');
-        await call(sftp.writeFile.bind(sftp), file, buf);
-        pane.send({ ...base, ok: true, path: file, size: buf.length });
-        break;
-      }
-      case 'mkdir': {
-        await call(sftp.mkdir.bind(sftp), String(msg.path || ''), { mode: 0o755 });
-        pane.send({ ...base, ok: true, path: msg.path });
-        break;
-      }
-      case 'remove': {
-        const target = String(msg.path || '');
-        const stat = await call(sftp.stat.bind(sftp), target);
-        if (stat.isDirectory()) await call(sftp.rmdir.bind(sftp), target);
-        else await call(sftp.unlink.bind(sftp), target);
-        pane.send({ ...base, ok: true, path: target });
-        break;
-      }
-      case 'rename': {
-        await call(sftp.rename.bind(sftp), String(msg.from || ''), String(msg.to || ''));
-        pane.send({ ...base, ok: true, from: msg.from, to: msg.to });
-        break;
-      }
-      case 'read-chunk': {
-        const file = String(msg.path || '');
-        const start = Number(msg.offset) || 0;
-        const length = Math.max(1, Math.min(Number(msg.length) || 8 * 1024 * 1024, 32 * 1024 * 1024));
-        const parts = [];
-        let size = 0;
-        await new Promise((resolve, reject) => {
-          const stream = sftp.createReadStream(file, { start, end: start + length - 1 });
-          stream.on('data', (c) => { parts.push(c); size += c.length; });
-          stream.on('end', resolve);
-          stream.on('error', reject);
-        });
-        pane.send({ ...base, ok: true, offset: start, size, data: Buffer.concat(parts).toString('base64') });
-        break;
-      }
-      case 'write-open': {
-        const target = String(msg.path || '');
-        const uploadId = String(msg.uploadId || '');
-        if (!target || !uploadId) throw new Error('missing path or uploadId');
-        const stream = sftp.createWriteStream(target);
-        openUploads.set(uploadId, { stream, size: 0, path: target });
-        pane.send({ ...base, ok: true, uploadId });
-        break;
-      }
-      case 'write-chunk': {
-        const ctx = openUploads.get(String(msg.uploadId || ''));
-        if (!ctx) throw new Error('upload not open');
-        const buf = Buffer.from(String(msg.data || ''), 'base64');
-        await new Promise((resolve, reject) => {
-          ctx.stream.write(buf, (err) => (err ? reject(err) : resolve()));
-        });
-        ctx.size += buf.length;
-        pane.send({ ...base, ok: true, size: ctx.size });
-        break;
-      }
-      case 'write-close': {
-        const uploadId = String(msg.uploadId || '');
-        const ctx = openUploads.get(uploadId);
-        if (!ctx) throw new Error('upload not open');
-        await new Promise((resolve, reject) => {
-          ctx.stream.on('close', resolve);
-          ctx.stream.on('error', reject);
-          ctx.stream.end();
-        });
-        openUploads.delete(uploadId);
-        pane.send({ ...base, ok: true, path: ctx.path, size: ctx.size });
-        break;
-      }
-      default:
-        throw new Error(`不支持的 SFTP 操作：${op}`);
-    }
+    await handler({ sftp, pane, msg, base, reply, openUploads });
   } catch (err) {
     pane.send({ ...base, ok: false, error: mapError(err) });
   }

@@ -4,6 +4,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { themeOf } from './themes.js';
 import { detectScreen, applyTransition, labelFor, STATE_LABEL } from './agent-detect.js';
+import { clearSessionTimers } from './terminal-timers.js';
 import { getState, updateTab, toast, confirm as confirmDialog } from '../store.js';
 
 const MAX_FONT = 40;
@@ -130,8 +131,18 @@ export class TerminalSession {
     if (!this.hostEl) throw new Error('终端容器不存在');
     this.hostEl.replaceChildren();
 
+    this.createTerminal();
+    this.installKeyHandlers();
+    this.installFontZoom();
+    this.installAddons();
+    this.installStreamHandlers();
+    this.installResizeObserver();
+  }
+
+  /** 按会话配置创建 xterm 实例 */
+  createTerminal() {
     const session = this.session;
-    const term = new Terminal({
+    this.term = new Terminal({
       cursorBlink: true,
       cursorStyle: 'block',
       // 统一用 JetBrains Mono，缺字体时回退到等宽字体
@@ -147,7 +158,11 @@ export class TerminalSession {
       smoothScrollDuration: 0,
       rescaleOverlappingGlyphs: true,
     });
-    this.term = term;
+  }
+
+  /** Alt+数字 切窗格；Ctrl+滚轮 调字号 */
+  installKeyHandlers() {
+    const { term } = this;
     /*
      * Alt+数字 在终端里等价于 ESC 前缀（readline 会显示 (arg: n)），
      * 必须在 xterm 层拦掉：返回 false 表示不把这次按键发给远端。
@@ -160,7 +175,11 @@ export class TerminalSession {
       if (typeof this.onAltDigit === 'function') this.onAltDigit(index);
       return false;
     });
+  }
 
+  /** Ctrl + 滚轮：调整当前终端字号并自动重排 */
+  installFontZoom() {
+    const { term } = this;
     // Ctrl + 滚轮：调整当前终端字号并自动重排
     const wheelTarget = this.hostEl || term.element;
     if (wheelTarget) {
@@ -177,7 +196,11 @@ export class TerminalSession {
         { capture: true, passive: false }
       );
     }
+  }
 
+  /** fit / search / 链接点击三个 addon */
+  installAddons() {
+    const { term } = this;
     this.fitAddon = new FitAddon();
     this.searchAddon = new SearchAddon();
     term.loadAddon(this.fitAddon);
@@ -191,7 +214,11 @@ export class TerminalSession {
         }
       })
     );
+  }
 
+  /** 打开终端、接管输入 / 尺寸 / 标题，并挂上 ZMODEM 哨兵 */
+  installStreamHandlers() {
+    const { term } = this;
     term.open(this.hostEl);
     term.parser.registerOscHandler(7501, (data) => {
       this.setAgentStatus(data);
@@ -217,7 +244,10 @@ export class TerminalSession {
     term.onTitleChange((title) => {
       if (title) this.dynamicTitle = title;
     });
+  }
 
+  /** 容器尺寸变化时重排（xterm 自己不会跟着 flex 容器变） */
+  installResizeObserver() {
     if (typeof ResizeObserver !== 'undefined') {
       this.ro = new ResizeObserver(() => this.scheduleFit());
       try {
@@ -1098,6 +1128,27 @@ export class TerminalSession {
       return;
     }
     if (!zsession) return;
+
+    this.prepareZmodemSession(zsession);
+
+    const isUpload = zsession.type === 'send';
+    this.setZmodem(
+      true,
+      isUpload ? 'ZMODEM 上传：选择要发送的文件' : 'ZMODEM 下载中…',
+      isUpload
+    );
+    this.watchZmodemEnd(zsession);
+    this.disableZmodemKeepalive(zsession);
+
+    if (isUpload) this.startZmodemUpload(zsession);
+    else this.startZmodemDownload(zsession);
+  }
+
+  /**
+   * 识别到 ZMODEM 头之后、真正开始传输之前的收尾：
+   * 丢掉刚认出的头（不能显示到屏幕上），并停掉会干扰传输的定时器。
+   */
+  prepareZmodemSession(zsession) {
     this.zmodemActive = true;
     // The header that just got recognised must never reach the screen.
     this.discardZmodemHold();
@@ -1111,13 +1162,10 @@ export class TerminalSession {
     }
     this.stopScript();
     this.zsession = zsession;
-    const isUpload = zsession.type === 'send';
-    this.setZmodem(
-      true,
-      isUpload ? 'ZMODEM 上传：选择要发送的文件' : 'ZMODEM 下载中…',
-      isUpload
-    );
+  }
 
+  /** 传输结束时恢复界面；只有仍是这次会话时才处理，避免串台 */
+  watchZmodemEnd(zsession) {
     const done = () => {
       if (this.zsession !== zsession) return;
       this.zsession = null;
@@ -1132,7 +1180,10 @@ export class TerminalSession {
     } catch {
       /* ignore */
     }
+  }
 
+  /** lrzsz 的 rz 遇到空闲 ZSINIT 会 double free，直接关掉保活 */
+  disableZmodemKeepalive(zsession) {
     /*
      * zmodem.js 会在 5 秒没有文件时发一个保活的 ZSINIT。lrzsz 的 rz 对这个
      * 组合（ZSINIT + 随后的中止）会内存出错，报 "free(): double free"。
@@ -1144,76 +1195,85 @@ export class TerminalSession {
     } catch {
       /* ignore */
     }
+  }
 
-    if (!isUpload) {
-      try {
-        zsession.on('offer', (offer) => {
-          const details = offer.get_details();
-          const total = Number(details.size) || 0;
-          const chunks = [];
-          let received = 0;
-          this.setZmodem(true, `下载：${details.name}`, false, {
-            name: details.name,
-            done: 0,
-            total,
-            percent: 0,
-          });
-          offer
-            .accept({
-              // 自己收数据，顺便更新进度；结束后再交给浏览器存盘
-              on_input: (data) => {
-                const chunk = data instanceof Uint8Array ? data : Uint8Array.from(data || []);
-                chunks.push(chunk);
-                received += chunk.length;
-                this.updateZmodemProgress(details.name, received, total, false);
-              },
-            })
-            .then((payloads) => {
-              if (this.disposed) return;
-              const Z = this.Zmodem || window.Zmodem;
-              const body = chunks.length ? chunks : payloads;
-              if (Z && Z.Browser && typeof Z.Browser.save_to_disk === 'function') {
-                Z.Browser.save_to_disk(body, details.name);
-                this._notify(`ZMODEM 已接收 ${details.name}（${details.size} 字节）`);
-              } else {
-                this._notify('ZMODEM 接收失败：浏览器端 ZMODEM 不可用');
-              }
-            })
-            .catch((err) => {
-              if (this.disposed) return;
-              this._notify('ZMODEM 接收失败：' + err);
-            });
-        });
-        zsession.start();
-      } catch (err) {
-        this._notify('ZMODEM 启动失败：' + (err && err.message ? err.message : err));
-        this.cancelZmodem();
-      }
-      return;
+  /** 下载（sz）：自己收数据以便实时更新进度，结束后交给浏览器存盘 */
+  startZmodemDownload(zsession) {
+    try {
+      zsession.on('offer', (offer) => this.acceptZmodemOffer(offer));
+      zsession.start();
+    } catch (err) {
+      this._notify('ZMODEM 启动失败：' + (err && err.message ? err.message : err));
+      this.cancelZmodem();
     }
+  }
 
+  /** 接一个下载 offer：边收边报进度，收完再存盘 */
+  acceptZmodemOffer(offer) {
+    const details = offer.get_details();
+    const total = Number(details.size) || 0;
+    const chunks = [];
+    let received = 0;
+    this.setZmodem(true, `下载：${details.name}`, false, {
+      name: details.name,
+      done: 0,
+      total,
+      percent: 0,
+    });
+    offer
+      .accept({
+        on_input: (data) => {
+          const chunk = data instanceof Uint8Array ? data : Uint8Array.from(data || []);
+          chunks.push(chunk);
+          received += chunk.length;
+          this.updateZmodemProgress(details.name, received, total, false);
+        },
+      })
+      .then((payloads) => {
+        if (this.disposed) return;
+        const Z = this.Zmodem || window.Zmodem;
+        const body = chunks.length ? chunks : payloads;
+        if (Z && Z.Browser && typeof Z.Browser.save_to_disk === 'function') {
+          Z.Browser.save_to_disk(body, details.name);
+          this._notify(`ZMODEM 已接收 ${details.name}（${details.size} 字节）`);
+        } else {
+          this._notify('ZMODEM 接收失败：浏览器端 ZMODEM 不可用');
+        }
+      })
+      .catch((err) => {
+        if (this.disposed) return;
+        this._notify('ZMODEM 接收失败：' + err);
+      });
+  }
+
+  /**
+   * 上传（rz）：桌面版弹主进程的原生「选择文件」对话框
+   * （ZMODEM 检测不是用户手势，网页 file input 打不开）；
+   * 拿不到原生对话框时退回底部工具条的「选择文件…」按钮。
+   */
+  startZmodemUpload(zsession) {
     /*
      * 桌面版（Electron）里直接弹原生「选择文件」对话框：ZMODEM 检测不是用户
      * 手势，网页 file input 打不开，只有主进程的原生对话框可靠。
      * 浏览器里退回到下方工具条的「选择文件…」按钮。
      */
     const picker = typeof window !== 'undefined' ? window.__mysshFiles : null;
-    if (picker && picker.active && typeof picker.pick === 'function') {
-      this.setZmodem(true, 'ZMODEM 上传：正在选择文件…', true);
-      Promise.resolve(picker.pick())
-        .then((result) => {
-          if (this.disposed || this.zsession !== zsession) return;
-          if (!result || !result.ok || !result.files || !result.files.length) {
-            this.cancelZmodem();
-            return;
-          }
-          const files = result.files.map(
-            (file) => new File([file.data], file.name, { lastModified: file.mtime || Date.now() })
-          );
-          this.sendZmodemFiles(files);
-        })
-        .catch(() => this.cancelZmodem());
-    }
+    if (!picker || !picker.active || typeof picker.pick !== 'function') return;
+
+    this.setZmodem(true, 'ZMODEM 上传：正在选择文件…', true);
+    Promise.resolve(picker.pick())
+      .then((result) => {
+        if (this.disposed || this.zsession !== zsession) return;
+        if (!result || !result.ok || !result.files || !result.files.length) {
+          this.cancelZmodem();
+          return;
+        }
+        const files = result.files.map(
+          (file) => new File([file.data], file.name, { lastModified: file.mtime || Date.now() })
+        );
+        this.sendZmodemFiles(files);
+      })
+      .catch(() => this.cancelZmodem());
   }
 
   sendZmodemFiles(files) {
@@ -1759,15 +1819,7 @@ export class TerminalSession {
     this.disposed = true;
     this.manualClose = true;
 
-    if (this.detectTimer) {
-      clearTimeout(this.detectTimer);
-      this.detectTimer = null;
-    }
-    this.discardZmodemHold();
-    if (this.fitTimer) {
-      cancelAnimationFrame(this.fitTimer);
-      this.fitTimer = null;
-    }
+    this.clearTimers();
     if (this.ro) {
       try {
         this.ro.disconnect();
@@ -1809,6 +1861,19 @@ export class TerminalSession {
     } catch {
       /* ignore */
     }
+  }
+
+  /**
+   * 释放所有挂在本会话上的定时器。
+   * dispose() 必须走到这里：窗格关掉后仍有 timer 在跑会空转，
+   * 而且重连 / 提示符注入 / 忙碌状态的回调还可能碰已经销毁的终端。
+   */
+  clearTimers() {
+    clearSessionTimers(this);
+    this._tuiPromptArmed = false;
+    this._tuiPromptDone = true;
+    this.stopScript();
+    this.discardZmodemHold();
   }
 }
 
