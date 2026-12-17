@@ -1581,7 +1581,11 @@ export class TerminalSession {
     }
     if (!uploaded.length) return;
     this.writeLine(`\x1b[36m[已上传到服务器] ${uploaded.join('  ')}\x1b[0m`);
-    if (this.term && !this.disposed) this.term.paste(uploaded.join(' '));
+    /*
+     * 贴在输入行前面加 # 当注释：用户直接回车不会把路径当成命令执行
+     * （要用的时候删掉开头的 # 即可）。
+     */
+    if (this.term && !this.disposed) this.term.paste(`# ${uploaded.join(' ')}`);
   }
 
   /** 把本地文件分块传到服务器 /tmp，返回远端路径 */
@@ -1633,7 +1637,8 @@ export class TerminalSession {
     const note = `[已把 ${lines} 行文字保存到服务器 ${target}]`;
     this.writeLine(`\x1b[36m${note}\x1b[0m`);
     this._notify(`大段文字已保存到 ${target}`);
-    if (this.term && !this.disposed) this.term.paste(target);
+    // 同样加注释前缀，避免回车直接执行这个路径
+    if (this.term && !this.disposed) this.term.paste(`# ${target}`);
   }
 
   selectAll() {
