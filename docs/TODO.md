@@ -1,5 +1,35 @@
 # 待办与交接
 
+## 2026-12-17 第五段：清死代码 + TUI 圆角收口
+
+**删掉的（约 1100 行源码 + 31.7 KB 死 CSS）：**
+
+| 文件 | 行数 | 原因 |
+| --- | --- | --- |
+| `server/agents.js` | 447 | 旧探针（文件 mtime 判状态），已被 `agent-providers.js` 取代 |
+| `ui/src/lib/remote-agents.js` | 343 | 旧的 `/ws/agents` 前端桥 |
+| `ui/src/components/AgentCenter.jsx` | 131 | 从没被 import |
+| `ui/src/components/AgentDetail.jsx` | 102 | 旧的侧边栏 agent 详情，功能并入 Ctrl+K 面板 |
+| `ui/src/components/Toolbar.jsx` | 79 | 从没被 import |
+| `ui/src/sidebar.css` | 25.6 KB | 没有任何文件 import |
+| `ui/src/menubar.css` | 6.1 KB | 没有任何文件 import |
+
+顺带删掉：`store.js` 的 `remote` 状态块、`electron-bridge.js` 的 `/ws/agents` 路由、
+`preload.js` / `ws-bridge.js` 的 `/ws/agents` 桥接路径、`build-electron.mjs` 的文件清单项。
+
+**保留**：`AgentAttention.jsx`（用 `tab.agent`，和 Ctrl+K 面板同一套数据源）。
+
+**TUI 圆角收口**：扫描出 8 处硬编码圆角（`pane-actions` 9px、`pane-action.close` 6px、
+`dlg-win` / `dlg-close` 7px、`settings-switch` 10px、`settings-segmented` 8px、`settings-seg` 6px ×2），
+在 `tui.css` 里逐个点名归零；圆点指示器（呼吸点 / 状态点）保持圆形。现在扫描结果 0 处。
+另外补了 `settings-row` / `pane-notice` 的 TUI 样式。
+
+**测试脚本健壮性**：`electron-test.mjs` 原来在 CDP 端口刚开、page target 还没创建时就 connect，
+puppeteer 会缓存空页面表 → 误报「about:blank / 等不到页面」。改成先等 `/json/list` 出现
+`app://myssh` target 再 connect。
+
+验证：单元 32/32 + detect + memory 全过，`test:electron` 24/24。
+
 ## 2026-12-17 第二段：agent 管理 1-9 全部落地
 
 | # | 项 | 实现 |

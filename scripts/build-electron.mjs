@@ -211,7 +211,6 @@ function assertInputs() {
     'api.js',
     'agent-providers.js',
     'agent-state.js',
-    'agents.js',
     'electron-bridge.js',
     'hermes.js',
     'pane-manager.js',

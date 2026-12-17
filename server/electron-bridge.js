@@ -6,7 +6,6 @@
  * functions the API layer uses:
  *
  *   /ws/pane    -> handlePaneSocket(ws)   (pane-manager.js)
- *   /ws/agents  -> attachAgentSocket(ws)  (agents.js)
  *   /ws         -> attachSshSession(ws)   (ssh.js)
  *
  * The existing handlers only need a small subset of the `ws` API, so the bridge
@@ -17,20 +16,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { attachSshSession } from './ssh.js';
-import { attachAgentSocket } from './agents.js';
 import { handlePaneSocket } from './pane-manager.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /** URL paths served over IPC instead of a real WebSocket. */
-export const BRIDGED_PATHS = new Set(['/ws', '/ws/', '/ws/pane', '/ws/agents']);
+export const BRIDGED_PATHS = new Set(['/ws', '/ws/', '/ws/pane']);
 
 /** Absolute path of this module's directory (server/), handy for the shell. */
 export const SERVER_DIR = __dirname;
 
 /**
  * True when `rawUrl` is one of the UI's socket endpoints, regardless of scheme
- * or host: ws://myssh/ws/pane, app://myssh/ws/agents.
+ * or host: ws://myssh/ws/pane, app://myssh/ws.
  */
 export function isBridgedUrl(rawUrl) {
   let url;
@@ -187,8 +185,7 @@ export function openBridgedSocket(url, { onSend, onClose } = {}) {
     /* keep the default endpoint */
   }
 
-  if (pathname === '/ws/agents') attachAgentSocket(socket);
-  else if (pathname === '/ws/pane') handlePaneSocket(socket);
+  if (pathname === '/ws/pane') handlePaneSocket(socket);
   else attachSshSession(socket);
 
   return socket;

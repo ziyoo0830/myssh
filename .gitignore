@@ -12,6 +12,14 @@ data/
 # 本地工具副本（npm 便携包）
 desktop-electron/.tools/
 
+# 不是本项目的代码：DSH 插件源码，通过符号链接被
+# %APPDATA%\...\.dsh\profiles\desktop 引用（删了 DSH 会加载失败）
+plugins/
+
+# 不是本项目的代码：SenseNova 额度抓取工具（复用 Edge 登录态）
+scripts/fetch-credits.mjs
+scripts/edge-auto-setup.cmd
+
 # 系统 / 编辑器
 .DS_Store
 Thumbs.db

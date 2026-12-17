@@ -5,7 +5,7 @@
  * Runs before the page script with `contextIsolation: false` so it can replace
  * `window.WebSocket` directly. Two jobs:
  *
- *   1. Route the UI's three socket endpoints (/ws/pane, /ws/agents, /ws) over
+ *   1. Route the UI's socket endpoints (/ws/pane, /ws) over
  *      IPC to the SSH backend living in the main process.
  *   2. Leave every other WebSocket URL untouched.
  *
@@ -30,7 +30,7 @@
   const NativeWebSocket = window.WebSocket;
   if (typeof NativeWebSocket !== 'function') return;
 
-  const BRIDGED_PATHS = new Set(['/ws', '/ws/', '/ws/pane', '/ws/agents']);
+  const BRIDGED_PATHS = new Set(['/ws', '/ws/', '/ws/pane']);
 
   const CONNECTING = 0;
   const OPEN = 1;

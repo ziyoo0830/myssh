@@ -1,7 +1,6 @@
 import React, { useEffect } from 'react';
 import { useApp, init, getTerminal, applyTheme, openDialog } from './store.js';
 import Workarea from './components/Workarea.jsx';
-import AgentDetail from './components/AgentDetail.jsx';
 import AgentAttention from './components/AgentAttention.jsx';
 import StatusBar from './components/StatusBar.jsx';
 import DialogHost from './components/DialogHost.jsx';
@@ -73,7 +72,6 @@ export default function App() {
       {/* 会话面板已移除：打开会话用首页的会话列表 */}
       <main id="main">
         <Workarea />
-        <AgentDetail />
       </main>
       {s.settings.showStatus && <StatusBar />}
       <DialogHost />

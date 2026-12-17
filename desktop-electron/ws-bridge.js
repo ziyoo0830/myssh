@@ -2,7 +2,7 @@
 /**
  * MySSH — in-process WebSocket replacement (main process).
  *
- * The React UI opens sockets to /ws/pane, /ws/agents and /ws. In the desktop
+ * The React UI opens sockets to /ws/pane and /ws. In the desktop
  * build there is no WebSocket port, so preload.js replaces `window.WebSocket`
  * for exactly those paths with a shim that forwards frames over IPC.
  *
@@ -18,7 +18,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-const FALLBACK_BRIDGED_PATHS = new Set(['/ws', '/ws/', '/ws/pane', '/ws/agents']);
+const FALLBACK_BRIDGED_PATHS = new Set(['/ws', '/ws/', '/ws/pane']);
 
 function firstExistingFile(candidates) {
   for (const candidate of candidates) {

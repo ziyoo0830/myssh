@@ -96,25 +96,46 @@ const child = spawn(EXE, [`--remote-debugging-port=${PORT}`, `--user-data-dir=${
   windowsHide: false,
 });
 
-async function waitForCdp(timeoutMs = 20000) {
+/**
+ * 等调试端口 + 等 app://myssh 的 page target 出现。
+ * 必须等到 target 再 connect：puppeteer 在 target 尚未创建时连上去会缓存空页面表，
+ * 之后 browser.pages() 一直是空的。
+ */
+async function waitForCdp(timeoutMs = 30000) {
   const end = Date.now() + timeoutMs;
+  let version = null;
   while (Date.now() < end) {
     try {
       const res = await fetch(`http://127.0.0.1:${PORT}/json/version`);
-      if (res.ok) return await res.json();
+      if (res.ok) {
+        version = await res.json();
+        break;
+      }
     } catch {
       /* 还没起来 */
     }
     await sleep(400);
   }
-  throw new Error('Electron 没有开放调试端口');
+  if (!version) throw new Error('Electron 没有开放调试端口');
+
+  while (Date.now() < end) {
+    try {
+      const list = await fetch(`http://127.0.0.1:${PORT}/json/list`).then((r) => r.json());
+      if (list.some((item) => item.type === 'page' && item.url.startsWith('app://myssh'))) return version;
+    } catch {
+      /* CDP 还没稳 */
+    }
+    await sleep(300);
+  }
+  throw new Error('等不到 app://myssh 页面（渲染进程可能没起来）');
 }
 
 let browser = null;
 try {
   await waitForCdp();
   browser = await puppeteer.connect({ browserURL: `http://127.0.0.1:${PORT}`, defaultViewport: null });
-  const page = (await browser.pages()).find((item) => item.url().startsWith('app://myssh')) || (await browser.pages())[0];
+  const page = (await browser.pages()).find((item) => item.url().startsWith('app://myssh'));
+  if (!page) throw new Error('CDP 里找不到 app://myssh 页面');
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   check('界面从 app://myssh 加载（没有本地 HTTP 服务）', page.url().startsWith('app://myssh'), page.url());

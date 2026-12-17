@@ -349,6 +349,65 @@ html[data-theme='tui'] .hermes-compose textarea {
   border-radius: 0;
 }
 
+/* ---------- 圆角收口 ----------
+ * 这些组件的圆角是写死的 px（不是 --radius-* token），
+ * 所以这里逐个点名归零；圆点指示器（呼吸点 / 状态点）保持圆形不动。
+ */
+html[data-theme='tui'] .pane-actions,
+html[data-theme='tui'] .pane-actions .pane-action,
+html[data-theme='tui'] .pane-actions .pane-action.close,
+html[data-theme='tui'] .overlay .dialog .dlg-win,
+html[data-theme='tui'] .overlay .dialog .dlg-close,
+html[data-theme='tui'] .overlay .dialog .btn.small,
+html[data-theme='tui'] .settings-row,
+html[data-theme='tui'] .pane-notice,
+html[data-theme='tui'] .settings-segmented,
+html[data-theme='tui'] .settings-seg,
+html[data-theme='tui'] .settings-switch {
+  border-radius: 0;
+}
+
+/* 开关：胶囊改方角滑块，开=绿底，关=灰底 */
+html[data-theme='tui'] .settings-switch {
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+}
+html[data-theme='tui'] .settings-switch:checked {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+html[data-theme='tui'] .settings-segmented {
+  border: 1px solid var(--border);
+  background: var(--control-bg);
+}
+html[data-theme='tui'] .settings-seg.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 偏好设置行：方角 + 1px 描边，和终端里的小节一致 */
+html[data-theme='tui'] .settings-row {
+  background: var(--panel-solid);
+  border-color: var(--border);
+}
+html[data-theme='tui'] .settings-row:hover {
+  background: var(--panel-hover);
+}
+html[data-theme='tui'] .settings-group-title {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* 窗格内提示条：去掉投影，用左侧色条表示状态 */
+html[data-theme='tui'] .pane-notice {
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+  color: var(--text);
+}
+
 /* ---------- 窗格右上角：状态 + 时长（idle 8s） ---------- */
 /* 直接并进已有的 pane-host / pane-agent 那一行，不额外占高度 */
 html[data-theme='tui'] .pane .pane-agent-time {

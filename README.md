@@ -134,7 +134,8 @@ myssh/
 │  ├─ hermes.js        远端 hermes/agentN 探测（tmux + 进程 + 画面）
 │  ├─ agent-providers.js  提供方注册表：hermes / CLI agent、多主机扫描、连接池
 │  ├─ agent-state.js   状态判定（画面 + CPU + 输出变化）
-│  ├─ agents.js        代理远程探测与活动流解析
+│  ├─ pane-manager.js  服务端持久窗格（断线可回放、agent 上报）
+│  ├─ ssh-auth.js      认证与主机密钥 TOFU
 │  └─ store.js         会话与 known_hosts 持久化
 ├─ ui/src/             React 界面
 │  ├─ components/      终端、分屏、SFTP、对话框…

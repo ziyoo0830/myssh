@@ -126,16 +126,6 @@ let state = {
   commandOpen: false,
   panelWidth: loadSettings().panelWidth || 260,
   sftp: { open: false, path: '.', entries: [], selected: null, status: '未连接', loading: false },
-  remote: {
-    machineId: null,
-    watching: false,
-    agents: [],
-    machine: null,
-    hint: '',
-    selectedId: null,
-    feed: [],
-    feedStatus: '',
-  },
 };
 
 applyTheme();
