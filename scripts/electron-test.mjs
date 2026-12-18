@@ -140,25 +140,35 @@ try {
   await page.keyboard.press('KeyK');
   await page.keyboard.up('Control');
   await page.waitForFunction(() => /Agent 状态/.test(document.body.textContent || ''), { timeout: 20000 });
-  await page.waitForSelector('.hermes-row, .hermes-empty, .hermes-error', { timeout: 20000 });
+  await page.waitForSelector('.agent-table, .agent-table-empty', { timeout: 20000 });
   await sleep(600);
   const panel = await page.evaluate(() => ({
     title: (document.querySelector('.dialog-title') || {}).textContent || '',
-    chips: [...document.querySelectorAll('.hermes-host')].map((el) => el.textContent.trim()),
   }));
   check('Ctrl+K 打开 Agent 状态面板', panel.title.includes('Agent 状态'), panel.title);
   /*
-   * 面板数据来源改了：现在是各窗格终端收到的 OSC 7501，
-   * 不再远程 SSH 扫 tmux，所以没有「全部主机」切换条和跨主机汇总。
-   * 这里只验证面板能正常打开、给出明确说明。
+   * 面板现在是一张状态表：Agent / 状态 / 主机 / 定位。
+   * 数据来自窗格终端收到的 OSC 7501，没有 agent 时显示空状态提示。
    */
   const panelBody = await page.evaluate(() => ({
-    empty: (document.querySelector('.hermes-empty') || {}).textContent || '',
-    hasLegend: Boolean(document.querySelector('.hermes-legend')),
-    summary: (document.querySelector('.hermes-summary') || {}).textContent || '',
+    empty: (document.querySelector('.agent-table-empty') || {}).textContent || '',
+    hasTable: Boolean(document.querySelector('.agent-table')),
+    headers: [...document.querySelectorAll('.agent-table th')].map((th) => th.textContent.trim()).filter(Boolean),
+    rows: document.querySelectorAll('.agent-table tbody tr').length,
+    summary: (document.querySelector('.agent-table-summary') || {}).textContent || '',
   }));
-  check('面板有空状态说明或 agent 列表', Boolean(panelBody.empty || panelBody.summary), panelBody.empty || panelBody.summary);
-  check('面板带状态图例', panelBody.hasLegend);
+  check(
+    '面板有空状态说明或状态表',
+    Boolean(panelBody.empty) || panelBody.hasTable,
+    panelBody.empty || `表格 ${panelBody.rows} 行`
+  );
+  if (panelBody.hasTable) {
+    check(
+      '状态表有三列（Agent/状态/主机）',
+      panelBody.headers.length === 3,
+      JSON.stringify(panelBody.headers)
+    );
+  }
   if (SHOT) {
     await page.screenshot({ path: path.resolve(SHOT) });
     console.log(`  截图：${path.resolve(SHOT)}`);
@@ -273,61 +283,50 @@ try {
   }
   await closeAllDialogs(page);
 
-  console.log('[focus] Ctrl+K 只看当前窗格');
+  /*
+   * 状态表现在按窗格汇总（不再有多主机切换、不做窗格聚焦收窄）。
+   * 这里验证：在窗格里敲一个 agent 命令后，表格能认出 profile 并给出一行。
+   */
+  console.log('[table] Ctrl+K 状态表');
+  await page.evaluate(() => {
+    const ta = document.querySelector('.xterm-helper-textarea');
+    if (ta) ta.focus();
+  });
+  await page.keyboard.type('agent2');
+  await page.keyboard.press('Enter');
+  await sleep(3000);
+
   await page.keyboard.down('Control');
   await page.keyboard.press('KeyK');
   await page.keyboard.up('Control');
   await sleep(2500);
-  /* 「前台」= tmux attach，新窗格会绑定 hermes-agent2，Ctrl+K 应该只剩它 */
-  const canAttach = await page.evaluate(() => {
-    const row = [...document.querySelectorAll('.hermes-row')].find((el) => el.textContent.includes('hermes-agent2'));
-    if (!row) return false;
-    return [...row.querySelectorAll('.hermes-actions .btn')].some((el) => el.textContent.trim() === '前台');
+
+  const tableState = await page.evaluate(() => {
+    const tbl = document.querySelector('.agent-table');
+    if (!tbl) return { hasTable: false, empty: (document.querySelector('.agent-table-empty') || {}).textContent || '' };
+    return {
+      hasTable: true,
+      rows: [...tbl.querySelectorAll('tbody tr')].map((tr) => ({
+        name: (tr.querySelector('.agent-table-name') || {}).textContent || '',
+        state: (tr.querySelector('.agent-state') || {}).textContent || '',
+        hasLocate: Boolean(tr.querySelector('.agent-table-action .btn')),
+      })),
+    };
   });
-  if (!canAttach) {
-    console.log('  - 远端没有运行中的 agent2（tmux 会话已停），跳过窗格聚焦用例');
-  } else {
-    await page.evaluate(() => {
-      const row = [...document.querySelectorAll('.hermes-row')].find((el) => el.textContent.includes('hermes-agent2'));
-      if (!row) return;
-      const btn = [...row.querySelectorAll('.hermes-actions .btn')].find((el) => el.textContent.trim() === '前台');
-      if (btn) btn.click();
-    });
-    await sleep(5000);
-    for (let i = 0; i < 6; i += 1) {
-      await page.keyboard.down('Control');
-      await page.keyboard.press('KeyK');
-      await page.keyboard.up('Control');
-      await sleep(2500);
-      const open = await page.evaluate(() => /Agent 状态/.test(document.body.textContent || ''));
-      if (open) break;
-    }
-    const focused = await page.evaluate(() => ({
-      title: (document.querySelector('.dialog-title') || {}).textContent || '',
-      rows: [...document.querySelectorAll('.hermes-row .hermes-name')].map((el) => el.textContent.trim()),
-      tip: [...document.querySelectorAll('.hermes-notify-tip')].map((el) => el.textContent.trim()),
-      chips: document.querySelectorAll('.hermes-host').length,
-    }));
-    /*
-     * 面板按「服务器」列 agent，不再收窄到当前窗格那一个。
-     * 同一台机器上的 profile 应该一次全看到，当前窗格那个只做高亮。
-     */
-    check(
-      'Ctrl+K 列出这台服务器上的全部 agent',
-      focused.rows.length >= 1 && focused.rows.some((r) => r.includes('hermes-agent2')),
-      JSON.stringify(focused.rows)
-    );
-    check('面板标题按服务器显示', focused.title.includes('Agent 状态'), focused.title);
-    check(
-      '提示说明当前窗格是哪个（不再要求切窗格）',
-      focused.tip.some((text) => text.includes('当前窗格')),
-      JSON.stringify(focused.tip)
-    );
-    if (SHOT) {
-      const focusShot = SHOT.replace(/\.png$/i, '-focus.png');
-      await page.screenshot({ path: path.resolve(focusShot) });
-      console.log(`  截图：${path.resolve(focusShot)}`);
-    }
+  console.log('  表格:', JSON.stringify(tableState).slice(0, 200));
+  check(
+    'Ctrl+K 状态表认出窗格里的 agent',
+    tableState.hasTable && tableState.rows.some((r) => /agent2/.test(r.name)),
+    tableState.hasTable ? JSON.stringify(tableState.rows) : tableState.empty
+  );
+  if (tableState.hasTable && tableState.rows.length) {
+    check('每行有中文状态', tableState.rows.every((r) => /工作中|空闲|已完成|等待输入|异常|未启动/.test(r.state)), JSON.stringify(tableState.rows.map((r) => r.state)));
+    check('每行有「定位」按钮', tableState.rows.every((r) => r.hasLocate));
+  }
+  if (SHOT) {
+    const focusShot = SHOT.replace(/\.png$/i, '-table.png');
+    await page.screenshot({ path: path.resolve(focusShot) });
+    console.log(`  截图：${path.resolve(focusShot)}`);
   }
 
   check('渲染进程没有页面错误', pageErrors.length === 0, JSON.stringify(pageErrors).slice(0, 120));

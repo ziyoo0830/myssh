@@ -276,6 +276,14 @@ export class TerminalSession {
       // Typing means the user is interacting: stop trusting a stale OSC
       // report and let the live screen take over again.
       if (this.agent && this.agent.source === 'osc') this.agentReportAt = 0;
+      /*
+       * 记录用户正在输入的命令行，用来认出他跑的是哪个 profile。
+       *
+       * 为什么需要这个：hermes 的 OSC 7501 只报 app=hermes，不带 profile 名，
+       * 所以 agent2 / agent3 在终端看来是一样的。但用户敲的是 `agent2`，
+       * 回车那一刻我们就知道这个窗格跑的是哪个 profile 了。
+       */
+      this._trackCommandLine(data);
       if (this.ws && this.ws.readyState === 1) this.send({ type: 'input', data });
     });
 
@@ -296,6 +304,69 @@ export class TerminalSession {
       } catch {
         this.ro = null;
       }
+    }
+  }
+
+  /**
+   * 记录用户正在输入的命令行，回车时判断是不是启动了 agent。
+   *
+   * 为什么需要：hermes 的 OSC 7501 只报 app=hermes，不带 profile 名，
+   * 所以 agent2 / agent3 在终端看来完全一样。但用户敲的是 agent2，
+   * 回车那一刻就知道这个窗格跑的是哪个 profile 了。
+   *
+   * 只处理退格、回车这类简单编辑；方向键/历史记录会重置缓冲区（宁可不认，也不认错）。
+   */
+  _trackCommandLine(data) {
+    if (typeof data !== 'string') return;
+    if (this._cmdBuf === undefined) this._cmdBuf = '';
+
+    for (const ch of data) {
+      const code = ch.charCodeAt(0);
+      if (ch === '\r' || ch === '\n') {
+        this._onCommandSubmitted(this._cmdBuf);
+        this._cmdBuf = '';
+        continue;
+      }
+      if (ch === '\x7f' || ch === '\b') {
+        this._cmdBuf = this._cmdBuf.slice(0, -1);
+        continue;
+      }
+      if (ch === '\x03' || ch === '\x15') {
+        this._cmdBuf = '';
+        continue;
+      }
+      if (code < 32 && ch !== '\t') {
+        // 其它控制字符（方向键转义序列等）让缓冲区不可信，清掉
+        this._cmdBuf = '';
+        continue;
+      }
+      if (this._cmdBuf.length < 512) this._cmdBuf += ch;
+    }
+  }
+
+  /** 回车时调用：从命令里认出 agent 的 profile 名。 */
+  _onCommandSubmitted(cmd) {
+    const line = String(cmd || '').trim();
+    if (!line) return;
+    /*
+     * 支持这些写法：
+     *   agent2 / agent3 / hermes
+     *   ./agent2
+     *   ~/.local/bin/agent2
+     *   agent2 --resume xxx
+     *   hermes -p agent2
+     */
+    const first = line.split(/\s+/)[0];
+    const base = first.replace(/^.*\//, '');
+    if (/^(hermes|agent\d+)$/.test(base)) {
+      this.agentProfile = base;
+      this._notifyLiveAgent();
+      return;
+    }
+    const byFlag = line.match(/\s-p\s+([A-Za-z0-9_-]+)/);
+    if (/^hermes\b/.test(base) && byFlag) {
+      this.agentProfile = byFlag[1];
+      this._notifyLiveAgent();
     }
   }
 
@@ -1056,18 +1127,7 @@ export class TerminalSession {
      * 只有 OSC 上报的才算数 —— 那是 agent 自己说的；
      * 屏幕猜测的状态不往汇总里塞，避免面板里出现假数据。
      */
-    if (this.paneId && this.agent.source === 'osc') {
-      setLiveAgent(this.paneId, {
-        kind: this.agent.kind,
-        label: this.agent.label,
-        state: this.agent.state,
-        stateLabel: this.agent.stateLabel,
-        message: this.agent.message,
-        host: (this.session && this.session.host) || '',
-        username: (this.session && this.session.username) || '',
-        paneName: (this.session && this.session.name) || '',
-      });
-    }
+    if (this.agent.source === 'osc') this._notifyLiveAgent();
 
     const key = `${state}:${this.agent.kind}:${this.agent.source}:${
       this.agent.evidence && this.agent.evidence.ruleId ? this.agent.evidence.ruleId : ''
@@ -1105,6 +1165,37 @@ export class TerminalSession {
         }
       }
     }
+  }
+
+  /**
+   * 把当前 agent 状态推到 store，供 Ctrl+K 表格汇总。
+   *
+   * 两条数据来源合并：
+   *   - 状态：OSC 7501（agent 自己报的，最准）
+   *   - profile 名：用户敲的命令（因为 OSC 不带 profile）
+   *
+   * 两者都没有就不推 —— 面板里不会出现没意义的行。
+   */
+  _notifyLiveAgent() {
+    if (!this.paneId) return;
+    const profile = this.agentProfile || '';
+    const state = this.agent ? this.agent.state : '';
+    // 既没状态也没 profile 名，就不占表格一行
+    if (!profile && !state) {
+      clearLiveAgent(this.paneId);
+      return;
+    }
+    setLiveAgent(this.paneId, {
+      profile: profile || this.agent.kind || 'hermes',
+      label: profile || (this.agent && this.agent.label) || 'hermes',
+      state: state || 'idle',
+      stateLabel: STATE_LABEL[state] || state || '空闲',
+      message: (this.agent && this.agent.message) || '',
+      host: (this.session && this.session.host) || '',
+      username: (this.session && this.session.username) || '',
+      paneName: (this.session && this.session.name) || '',
+      paneId: this.paneId,
+    });
   }
 
   /** 在当前窗格底部弹一条可关闭的提示浮条。 */
