@@ -91,15 +91,16 @@ if (hostBox) {
   await sleep(600);
 
   const menu = await page.evaluate(() => {
-    const m = document.querySelector('.term-menu');
+    // 用应用自己的 ContextMenu，不是独立弹窗
+    const m = document.querySelector('#contextMenu');
     if (!m) return null;
     return {
       exists: true,
-      items: [...m.querySelectorAll('.term-menu-item')].map((b) => ({
+      items: [...m.querySelectorAll('.menu-item')].map((b) => ({
         label: b.textContent.replace(/\s+/g, ' ').trim(),
-        disabled: b.disabled,
+        disabled: b.classList.contains('disabled'),
       })),
-      hasSep: Boolean(m.querySelector('.term-menu-sep')),
+      hasSep: Boolean(m.querySelector('.menu-sep')),
     };
   });
 
@@ -124,7 +125,7 @@ if (hostBox) {
   /* 2. Esc 关闭菜单 */
   await page.keyboard.press('Escape');
   await sleep(400);
-  const closed = await page.evaluate(() => !document.querySelector('.term-menu'));
+  const closed = await page.evaluate(() => !document.querySelector('#contextMenu'));
   check('Esc 关闭菜单', closed);
 }
 
@@ -142,8 +143,8 @@ if (hostBox) {
   await page.mouse.click(hostBox.x, hostBox.y, { button: 'right' });
   await sleep(400);
   await page.evaluate(() => {
-    const m = document.querySelector('.term-menu');
-    const all = m && [...m.querySelectorAll('.term-menu-item')].find((b) => b.textContent.startsWith('全选'));
+    const m = document.querySelector('#contextMenu');
+    const all = m && [...m.querySelectorAll('.menu-item')].find((b) => b.textContent.startsWith('全选'));
     if (all) all.click();
   });
   await sleep(500);
@@ -152,10 +153,10 @@ if (hostBox) {
   await page.mouse.click(hostBox.x, hostBox.y, { button: 'right' });
   await sleep(600);
   const menu2 = await page.evaluate(() => {
-    const m = document.querySelector('.term-menu');
+    const m = document.querySelector('#contextMenu');
     if (!m) return null;
-    const copy = [...m.querySelectorAll('.term-menu-item')].find((b) => b.textContent.startsWith('复制'));
-    return { copyDisabled: copy ? copy.disabled : null };
+    const copy = [...m.querySelectorAll('.menu-item')].find((b) => b.textContent.startsWith('复制'));
+    return { copyDisabled: copy ? copy.classList.contains('disabled') : null };
   });
   console.log('全选后菜单:', JSON.stringify(menu2));
   check('全选后「复制」可用', menu2 && menu2.copyDisabled === false, JSON.stringify(menu2));
@@ -163,7 +164,7 @@ if (hostBox) {
   // 点别处关闭
   await page.mouse.click(10, 10);
   await sleep(300);
-  const closed2 = await page.evaluate(() => !document.querySelector('.term-menu'));
+  const closed2 = await page.evaluate(() => !document.querySelector('#contextMenu'));
   check('点击别处关闭菜单', closed2);
 }
 

@@ -11,10 +11,23 @@ export default function ContextMenu() {
   useEffect(() => {
     if (!menu) return;
     const hide = () => hideContextMenu();
+    /*
+     * Esc 关闭。
+     * 用捕获阶段并 preventDefault，避免 Esc 同时被终端当成按键发到远端
+     * （vim / readline 里的 Esc 是常用键，不能误发）。
+     */
+    const onKey = (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      hide();
+    };
     document.addEventListener('click', hide);
+    document.addEventListener('keydown', onKey, true);
     window.addEventListener('blur', hide);
     return () => {
       document.removeEventListener('click', hide);
+      document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('blur', hide);
     };
   }, [menu]);
