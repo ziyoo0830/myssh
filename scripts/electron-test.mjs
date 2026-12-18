@@ -321,7 +321,19 @@ try {
   );
   if (tableState.hasTable && tableState.rows.length) {
     check('每行有中文状态', tableState.rows.every((r) => /工作中|空闲|已完成|等待输入|异常|未启动/.test(r.state)), JSON.stringify(tableState.rows.map((r) => r.state)));
-    check('每行有「定位」按钮', tableState.rows.every((r) => r.hasLocate));
+    /*
+     * 只有在本程序窗格里跑的 agent 才有「定位」按钮；
+     * 未启动的、以及别的 SSH 客户端跑的（外部）都没有。
+     */
+    check(
+      '运行中的 agent 有「定位」按钮',
+      tableState.rows.some((r) => r.hasLocate),
+      JSON.stringify(tableState.rows.map((r) => `${r.name}:${r.hasLocate}`))
+    );
+    check(
+      '未启动的 agent 没有「定位」按钮',
+      tableState.rows.filter((r) => /未启动/.test(r.state)).every((r) => !r.hasLocate)
+    );
   }
   if (SHOT) {
     const focusShot = SHOT.replace(/\.png$/i, '-table.png');

@@ -6,6 +6,7 @@
  * 所以这个文件只做路由和业务调用，不监听端口、不提供静态文件。
  */
 import { answerAgent, launchAgent, scanAgents, scanHosts, sendToAgent, stopAgent } from './agent-providers.js';
+import { listAgents } from './agent-list.js';
 import { probeHermes } from './hermes.js';
 import {
   closePane,
@@ -224,6 +225,27 @@ export async function handleApi(req, res, pathname, url) {
       return sendJson(res, 405, { error: 'method not allowed' });
     } catch (err) {
       return sendJson(res, 400, { error: err.message || '操作失败' });
+    }
+  }
+
+  /*
+   * 远程 agent 清单：给 Ctrl+K 表格兜底。
+   *
+   * 窗格里的 agent 靠 OSC 7501 上报状态（精确）；
+   * 但如果你用别的 SSH 客户端跑 agent，MySSH 收不到上报，
+   * 这时靠这个接口读 hermes 写在磁盘上的运行时状态，至少能显示「运行中」。
+   */
+  if (pathname === '/api/agents/live') {
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
+    const host = url.searchParams.get('host') || '';
+    const data = loadSessions();
+    const target = (data.sessions || []).find((s) => s.host === host || s.id === host);
+    if (!target) return sendJson(res, 404, { error: '找不到这个主机的会话' });
+    try {
+      const agents = await listAgents(target);
+      return sendJson(res, 200, { agents, host: target.host });
+    } catch (err) {
+      return sendJson(res, 502, { error: (err && err.message) || '读取失败' });
     }
   }
 
