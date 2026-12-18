@@ -156,6 +156,22 @@ async function start() {
   }
 
   registerIpc();
+  /*
+   * app:// 虽然是 secure context，但 Electron 默认不授予剪贴板权限，
+   * 导致 navigator.clipboard.writeText/readText 抛 "Document is not focused"
+   * 或被拒。这里显式放行剪贴板读写 —— 右键的「复制」「粘贴」「复制上下文」
+   * 三个菜单项都依赖它，不放行的话点了没任何反应。
+   */
+  try {
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+      callback(permission === 'clipboard-read' || permission === 'clipboard-sanitized-write');
+    });
+    session.defaultSession.setPermissionCheckHandler((wc, permission) => {
+      return permission === 'clipboard-read' || permission === 'clipboard-sanitized-write';
+    });
+  } catch (err) {
+    log(`clipboard permission hook failed: ${err && err.message ? err.message : err}`);
+  }
   /* sz 下载：直接落到 Windows 的「下载」文件夹，不弹保存对话框 */
   try {
     session.defaultSession.on('will-download', (event, item) => {
@@ -408,6 +424,24 @@ function registerIpc() {
     }
     // 复制文件时系统里也有路径文本，避免又粘一遍路径
     return { text: files.length ? '' : text, files };
+  });
+
+  /*
+   * 写剪贴板。
+   *
+   * app:// 页面里 navigator.clipboard.writeText 会抛
+   * "Document is not focused" —— 即使已经放行剪贴板权限，
+   * Electron 对非聚焦文档仍会拒绝。右键的「复制」「复制上下文」
+   * 都走这里兜底，保证一定能写进系统剪贴板。
+   */
+  ipcMain.handle('myssh:clipboard-write', async (_event, text) => {
+    try {
+      clipboard.writeText(String(text == null ? '' : text));
+      return { ok: true };
+    } catch (err) {
+      log(`clipboard write failed: ${err && err.message ? err.message : err}`);
+      return { ok: false, error: err && err.message ? err.message : 'write failed' };
+    }
   });
 
   /* 分块读本地文件：大文件上传时渲染进程按 4MB 取，避免一次性读进内存 */

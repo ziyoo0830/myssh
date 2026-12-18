@@ -391,6 +391,8 @@
   window.__mysshClip = {
     active: true,
     read: () => ipcRenderer.invoke('myssh:clipboard'),
+    /* 写剪贴板：网页 API 在非聚焦文档下会抛错，这里走主进程兜底 */
+    write: (text) => ipcRenderer.invoke('myssh:clipboard-write', text),
     readChunk: (filePath, offset, length) =>
       ipcRenderer.invoke('myssh:read-file-chunk', filePath, offset, length),
   };

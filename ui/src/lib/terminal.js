@@ -24,6 +24,35 @@ function base64FromBytes(bytes) {
   return btoa(binary);
 }
 
+/**
+ * 写剪贴板。
+ *
+ * 先试网页 API；它在 Electron 的 app:// 页面里常常因为「文档未聚焦」
+ * （Document is not focused）被拒绝，所以失败时退回主进程的 IPC。
+ * 右键的「复制」和「复制上下文」都走这里。
+ */
+async function writeClipboard(text) {
+  const value = String(text == null ? '' : text);
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    /* 落到下面的 IPC 兜底 */
+  }
+  try {
+    const bridge = typeof window !== 'undefined' ? window.__mysshClip : null;
+    if (bridge && bridge.active && typeof bridge.write === 'function') {
+      const res = await bridge.write(value);
+      return Boolean(res && res.ok);
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
 function wsUrl() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${location.host}/ws/pane`;
@@ -1038,6 +1067,27 @@ export class TerminalSession {
     return lines;
   }
 
+  /**
+   * 复制上下文：把屏幕最近 N 行整段复制到剪贴板。
+   * 比用鼠标框选方便 —— 要贴日志给 agent 看的时候，一行行选很累。
+   */
+  copyContext(lines = 40) {
+    if (!this.term) return;
+    let text = this.readBottomLines(lines)
+      .map((line) => line.replace(/\s+$/, ''))
+      .join('\n')
+      .replace(/^\n+/, '');
+    // 太长的画面截断一下，避免把几百 KB 塞进剪贴板
+    if (text.length > 4096) text = text.slice(-4096);
+    if (!text.trim()) {
+      this._notify('屏幕是空的，没有可复制的内容');
+      return;
+    }
+    writeClipboard(text).then((ok) => {
+      this._notify(ok ? `已复制最近 ${lines} 行上下文` : '复制失败：剪贴板不可用');
+    });
+  }
+
   /* ------------------------------------------------------------------ */
   /* ZMODEM                                                              */
   /* ------------------------------------------------------------------ */
@@ -1565,18 +1615,9 @@ export class TerminalSession {
       this._notify('没有选中内容');
       return;
     }
-    try {
-      const result = navigator.clipboard && navigator.clipboard.writeText(text);
-      if (!result || typeof result.then !== 'function') {
-        this._notify('复制失败：浏览器拒绝访问剪贴板');
-        return;
-      }
-      result
-        .then(() => this._notify('已复制到剪贴板'))
-        .catch(() => this._notify('复制失败：浏览器拒绝访问剪贴板'));
-    } catch {
-      this._notify('复制失败：浏览器拒绝访问剪贴板');
-    }
+    writeClipboard(text).then((ok) => {
+      this._notify(ok ? '已复制到剪贴板' : '复制失败：剪贴板不可用');
+    });
   }
 
   async pasteClipboard() {

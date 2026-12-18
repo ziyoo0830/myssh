@@ -21,6 +21,7 @@ import FindBar from './FindBar.jsx';
 import ZmodemDialog from './ZmodemDialog.jsx';
 import SftpPanel from './SftpPanel.jsx';
 import { STATE_LABEL } from '../lib/agent-detect.js';
+import { openSftp } from '../lib/sftp.js';
 
 /** 每个代理状态对应的图标，显示在窗格关闭按钮前面。 */
 const AGENT_ICON = {
@@ -210,8 +211,10 @@ export default function TerminalPane({ tab, pane, active }) {
             { label: '复制窗格', icon: 'chevronUp', action: () => splitPane(pane.id, 'column', { before: true }) },
             { label: '复制窗格', icon: 'chevronDown', action: () => splitPane(pane.id, 'column') },
             { sep: true },
-            { label: 'SFTP窗口', icon: 'sftp', action: () => runAction('sftp') },
+            // 传 pane：在哪个窗格上右键，就打开哪个窗格的 SFTP（不是"当前活动窗格"）
+            { label: 'SFTP窗口', icon: 'sftp', action: () => openSftp(pane) },
             { label: '复制', icon: 'copy', action: () => sessionRef.current && sessionRef.current.copySelection() },
+            { label: '复制上下文', icon: 'fileText', action: () => sessionRef.current && sessionRef.current.copyContext() },
             { label: '粘贴', icon: 'paste', action: () => sessionRef.current && sessionRef.current.pasteClipboard() },
             { sep: true },
             { label: '关闭窗格', icon: 'close', action: () => closePane(pane.id) },
