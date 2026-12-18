@@ -227,6 +227,38 @@ export class TerminalSession {
       return true;
     });
 
+    /*
+     * OSC 52：远端程序（tmux、Neovim、htop 等）把文本写进本地剪贴板。
+     *
+     * 格式：OSC 52 ; <选择板> ; <base64> ST
+     *   选择板 c = 系统剪贴板，p/s/0-7 是 X11 的各种选择板，一律当系统剪贴板处理
+     *   base64 为空表示「读取请求」，这里不响应（避免远端读走本地剪贴板）
+     *
+     * 没有这个，tmux 里选中复制不出来是最高频的抱怨。
+     */
+    term.parser.registerOscHandler(52, (data) => {
+      const parts = String(data || '').split(';');
+      // 形如 "c;BASE64" 或 ";BASE64"（省略选择板时默认 c）
+      if (parts.length < 2) return true;
+      const b64 = parts.slice(1).join(';').trim();
+      // 空内容 = 读取请求，忽略
+      if (!b64) return true;
+      try {
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        const text = new TextDecoder('utf-8').decode(bytes);
+        if (text) {
+          writeClipboard(text).then((ok) => {
+            if (ok) this._notify(`已从远端复制 ${text.length} 个字符`);
+          });
+        }
+      } catch {
+        /* base64 坏了就忽略，不影响终端 */
+      }
+      return true;
+    });
+
     this.installZmodem();
 
     term.onData((data) => {

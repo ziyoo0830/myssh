@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SenseNova credits",
+    "description": "Turns SenseNova console page text into per-account credit usage for the general and Flash-Lite pools, and ships the repeatable collection steps as a skill.",
+    "detail": "docs/DETAIL.md"
+  }
+}

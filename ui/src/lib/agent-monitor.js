@@ -70,6 +70,12 @@ export function startAgentMonitor() {
         const { events } = tracker.update(agentsIn.map((agent) => ({ ...agent, name: agent.id })));
         for (const event of events) {
           if (event.kind === 'started') continue;
+          /*
+           * 安静轮次（只回了 OK / 完成之类，没有实质输出）不提醒。
+           * 面板里照常归档为「已完成」，只是不弹通知 —— 多个 agent 并行时
+           * 这种"干完了但没什么可看"的提示最烦人。
+           */
+          if (event.kind === 'finished-quiet') continue;
           const agent = agentsIn.find((item) => item.id === event.name) || {};
           urgent.push({
             event,

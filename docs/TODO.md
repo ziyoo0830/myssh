@@ -73,6 +73,10 @@
 - 10 飞书远程审批
 - 「前台」按钮的真机点击验证
 
+> **下一步的完整借鉴方案见 [orca-borrowing-plan.md](./orca-borrowing-plan.md)**
+> 优先级前四（都是一两天能落地）：① Snooze 三态 ② Quiet run ③ `send` 区分 answer/task ④ 记住 lastCommand
+> 前置验证：hermes 的 `-p <profile>` 到底切换什么（该文档第十二节）
+
 ## 2026-12-17 第一段
 
 ## 2026-12-17 真机验证结论（重要）

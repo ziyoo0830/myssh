@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SenseNova failover",
+    "description": "Retries a failed model request on the next SenseNova key and model, and generates images over the same key pool.",
+    "detail": "docs/DETAIL.md"
+  }
+}

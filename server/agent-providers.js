@@ -291,6 +291,9 @@ function sections(raw) {
       const profiles = new Map();
       const parents = new Map();
       const cwds = new Map();
+      // 完整命令行（含用户手动加的 --model / --provider 等参数），
+      // 重启 agent 时原样重放，避免参数丢失
+      const cmds = new Map();
       let hz = 100;
       for (const line of get(MARK.cpu).split('\n')) {
         const trimmed = line.trim();
@@ -316,6 +319,7 @@ function sections(raw) {
           const byPath = cmd.match(/\/(hermes|agent[0-9]+)(?:\s|$)/);
           profiles.set(pid, byFlag ? byFlag[1] : byPath ? byPath[1] : '');
           if (cwd) cwds.set(pid, cwd);
+          if (cmd) cmds.set(pid, cmd.trim());
         }
       }
       const out = {};
@@ -338,7 +342,13 @@ function sections(raw) {
           if (parentPid === Number(pid) && out[childPid]) totalByProfile[profile] += out[childPid];
         }
       }
-      return { byPid: out, profileOf: Object.fromEntries(profiles), totalByProfile, cwdByPid: Object.fromEntries(cwds) };
+      return {
+        byPid: out,
+        profileOf: Object.fromEntries(profiles),
+        totalByProfile,
+        cwdByPid: Object.fromEntries(cwds),
+        cmdByPid: Object.fromEntries(cmds),
+      };
     })(),
     previews: (() => {
       const map = {};
@@ -414,6 +424,14 @@ export const PROVIDERS = [
         const procCwd =
           proc && ctx.cpuByPid && ctx.cpuByPid.cwdByPid ? ctx.cpuByPid.cwdByPid[proc.pid] || '' : '';
         const cwd = (pane && pane.cwd) || procCwd || '';
+        /*
+         * 完整命令行：用户可能手动加了 --model / --provider 之类的参数，
+         * 重启时原样重放才不会丢。取不到（进程已退出）就是空串。
+         */
+        const procCmd =
+          proc && ctx.cpuByPid && ctx.cpuByPid.cmdByPid ? ctx.cpuByPid.cmdByPid[proc.pid] || '' : '';
+        // 只保留可执行文件之后的参数部分，重放时由 launchAgent 自己拼可执行文件
+        const extraArgs = procCmd ? procCmd.replace(/^.*?\/(hermes|agent[0-9]+)(\s+|$)/, '').trim() : '';
         return {
           id: `hermes:${name}`,
           provider: 'hermes',
@@ -425,6 +443,7 @@ export const PROVIDERS = [
           attached: Boolean(sess && sess.attached),
           running,
           cwd: cwd,
+          cmdline: extraArgs,
           pid: proc ? proc.pid : null,
           cpu: Math.round(cpu * 10) / 10,
           uptimeSeconds: proc ? proc.etimes : null,
@@ -559,7 +578,24 @@ export async function scanHosts(sessions, options = {}) {
 export async function stopAgent(session, tmuxSession) {
   const name = String(tmuxSession || '');
   if (!/^[A-Za-z0-9._:-]+$/.test(name)) throw new Error('会话名不合法');
-  const out = await execOn(session, `tmux kill-session -t '${name}' 2>&1 || true`);
+  /*
+   * 停止必须可验证。
+   *
+   * 原来写的是 `kill-session ... || true`，失败也当成功——面板说「已停止」，
+   * 但 agent 可能还在跑。Orca 的语义是：沉默、超时、无法验证都不算退出证明。
+   * 所以 kill 完要回读一次 has-session，确认真的没了。
+   */
+  const out = await execOn(
+    session,
+    [
+      `tmux kill-session -t '${name}' 2>&1`,
+      'sleep 0.4',
+      `tmux has-session -t '${name}' 2>/dev/null && echo __ALIVE__ || echo __GONE__`,
+    ].join('; ')
+  );
+  if (out.includes('__ALIVE__')) {
+    throw new Error(`停止失败：会话 ${name} 仍然存在（可能没有权限或被占用）`);
+  }
   return { ok: true, session: name, output: out.trim() };
 }
 
@@ -583,11 +619,21 @@ export async function sendToAgent(session, tmuxSession, text, options = {}) {
     steps.push(`tmux send-keys -t '${name}' Escape`);
     steps.push('sleep 0.4');
   }
+  /*
+   * answer 模式：agent 正停在确认框里等你回答。
+   * 此时先把输入行清干净（Ctrl+U），再打字，避免和残留内容拼在一起。
+   * task 模式：正常追加指令。
+   */
+  const mode = options.mode === 'answer' ? 'answer' : 'task';
+  if (mode === 'answer') {
+    steps.push(`tmux send-keys -t '${name}' C-u`);
+    steps.push('sleep 0.15');
+  }
   steps.push(sendKeysCmd(name, body));
   steps.push('sleep 0.3');
   steps.push(`tmux send-keys -t '${name}' Enter`);
   await execOn(session, steps.join('; '));
-  return { ok: true, session: name, steer: Boolean(options.steer) };
+  return { ok: true, session: name, steer: Boolean(options.steer), mode };
 }
 
 /**
@@ -620,6 +666,18 @@ export async function launchAgent(session, options = {}) {
   if (mode === 'yolo') flags.push('--yolo');
   else if (mode === 'checkpoints') flags.push('--checkpoints');
   if (options.worktree) flags.push('--worktree');
+  /*
+   * 重放用户原来的额外参数（--model xxx、--provider yyy 等）。
+   * 白名单式校验：只放行字母数字、横线、下划线、点、等号、斜杠、@、空格和冒号，
+   * 拒绝引号、分号、$、反引号等所有能拼出 shell 语句的字符。
+   */
+  const rawExtra = String(options.extraArgs || '').trim();
+  if (rawExtra) {
+    if (!/^[A-Za-z0-9._:=@\/ -]+$/.test(rawExtra)) {
+      throw new Error('额外参数含不支持的字符，已拒绝');
+    }
+    flags.push(rawExtra);
+  }
   const cwd = String(options.cwd || '').trim();
   const dirArg = cwd ? ` -c ${JSON.stringify(cwd)}` : '';
   const cmd = `"$HOME/.local/bin/${agent}"${flags.length ? ' ' + flags.join(' ') : ''}`;

@@ -23,7 +23,12 @@ import { deleteKnownHost, loadKnownHosts, loadSessions, saveSessions } from './s
 /** /api/agents/<name> 的动作表 */
 const AGENT_ACTIONS = {
   stop: (target, payload) => stopAgent(target, payload.session),
-  send: (target, payload) => sendToAgent(target, payload.session, payload.text, { steer: payload.steer }),
+  send: (target, payload) =>
+    sendToAgent(target, payload.session, payload.text, {
+      steer: payload.steer,
+      // 'answer' = 回答 agent 的提问（不立刻算作派了新任务）；'task' = 派新任务
+      mode: payload.mode,
+    }),
   answer: (target, payload) =>
     answerAgent(target, payload.session, { index: payload.index, current: payload.current }),
   launch: (target, payload) =>
@@ -32,6 +37,7 @@ const AGENT_ACTIONS = {
       cwd: payload.cwd,
       permissionMode: payload.permissionMode,
       worktree: payload.worktree,
+      extraArgs: payload.extraArgs,
     }),
 };
 

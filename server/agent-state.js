@@ -136,6 +136,47 @@ export function classify(input) {
  *   - 记住上一次状态和画面，算出「有没有新输出」
  *   - 把状态跃迁变成事件（started / finished / blocked / errored）
  */
+/**
+ * 「安静轮次」判定。
+ *
+ * 多个 agent 同时跑时，一个只回了「OK」「Done」也算干完了，通知会连着弹。
+ * 合并通知解决「弹太多」，这里解决「这条根本不该弹」：
+ * 输出没有实质内容时，事件降级为 finished-quiet，面板照常归档，但不发通知。
+ *
+ * 判定为「没有实质内容」的情况：
+ *   - 去掉提示符后基本是空的
+ *   - 只有极短的应答（OK / Done / 好的 / 完成 等）
+ *   - 有效行数少于 2 行且总长很短
+ */
+const QUIET_SHORT_RE = /^(ok|okay|done|yes|no|finished|success|好的|完成|已处理|收到|已确认)[.!。！\s]*$/i;
+
+export function isQuietOutput(preview) {
+  const text = String(preview || '');
+  // 去掉 shell 提示符行（形如 user@host:~$ ）
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .filter((l) => !/^\S+@\S+.*[$#❯›>]\s*$/.test(l));
+  if (!lines.length) return true;
+  const joined = lines.join('\n').trim();
+  if (!joined) return true;
+  /*
+   * 去掉提示符前缀后再看最后一行是不是"就一句应答"。
+   * 例如 "y3138@debian13:~$ OK" → 去掉 "y3138@debian13:~$ " 后剩 "OK"。
+   */
+  const last = lines[lines.length - 1].replace(/^\S+@\S+.*?[$#❯›>]\s*/, '').trim();
+  if (QUIET_SHORT_RE.test(last)) return true;
+  /*
+   * 单行、无空格、纯 ASCII、极短 → 当作安静的应答（如 "OK."、"1"、"y"）。
+   * 中文短句（「已部署到测试机」）通常是有信息的，不算安静。
+   */
+  if (lines.length === 1 && joined.length <= 12 && /^[\x20-\x7E]+$/.test(joined) && !/\s/.test(joined)) {
+    return true;
+  }
+  return false;
+}
+
 export function createTracker() {
   const entries = new Map();
 
@@ -163,7 +204,19 @@ export function createTracker() {
         entries.set(agent.name, entry);
         if (before && before !== state) {
           if (state === 'working') events.push({ name: agent.name, kind: 'started', state, reason });
-          else if (state === 'idle' && before === 'working') events.push({ name: agent.name, kind: 'finished', state, reason });
+          else if (state === 'idle' && before === 'working') {
+            /*
+             * 安静轮次降级为 finished-quiet：面板照常归档，但不弹通知。
+             * 判断依据是这一轮的输出有没有实质内容。
+             */
+            const quiet = isQuietOutput(agent.preview);
+            events.push({
+              name: agent.name,
+              kind: quiet ? 'finished-quiet' : 'finished',
+              state,
+              reason,
+            });
+          }
           else if (state === 'blocked') events.push({ name: agent.name, kind: 'blocked', state, reason });
           else if (state === 'errored') events.push({ name: agent.name, kind: 'errored', state, reason });
         }

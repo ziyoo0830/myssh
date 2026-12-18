@@ -5,12 +5,14 @@ import {
   closeDialog,
   confirm as confirmDialog,
   getState,
+  prompt,
   splitPane,
   toast,
   useApp,
 } from '../../store.js';
 import DialogShell from './DialogShell.jsx';
 import Icon from '../Icon.jsx';
+import { getPrompts, savePrompt, removePrompt, touchPrompt } from '../../lib/prompts.js';
 import { createTracker, formatAgo, STATE_ICON, STATE_LABEL } from '../../lib/agent-state.js';
 
 const KIND_LABEL = {
@@ -38,12 +40,14 @@ const EVENT_TEXT = {
 const GROUPS = [
   { id: 'needs', label: '需要你', hint: '确认框 / 报错' },
   { id: 'working', label: '进行中' },
+  { id: 'snoozed', label: '已静默', hint: '后台继续跑，出事会自动回到上面', collapsedByDefault: true },
   { id: 'idle', label: '空闲' },
   { id: 'offline', label: '未启动' },
   { id: 'settled', label: '已完成', collapsedByDefault: true },
 ];
 
 const SETTLED_KEY = 'myssh.settledAgents';
+const SNOOZED_KEY = 'myssh.snoozedAgents';
 const LAUNCH_KEY = 'myssh.agentLaunch';
 
 function loadJson(key, fallback) {
@@ -185,13 +189,17 @@ export default function AgentStatusDialog({ dialog }) {
   const [loading, setLoading] = useState(false);
   const [unread, setUnread] = useState(() => new Set());
   const [settled, setSettled] = useState(() => new Set(loadJson(SETTLED_KEY, [])));
+  // 已静默：隐藏但后台继续跑；一旦 blocked/errored 会被强制拉回「需要你」
+  const [snoozed, setSnoozed] = useState(() => new Set(loadJson(SNOOZED_KEY, [])));
   /* load() 里要用最新的 settled，但不想因为它的变化重建定时器 */
   const settledRef = useRef(settled);
-  const [collapsed, setCollapsed] = useState(() => new Set(['settled']));
+  const [collapsed, setCollapsed] = useState(() => new Set(['settled', 'snoozed']));
   const [expanded, setExpanded] = useState(null); // 正在展开哪一行（发消息 / 启动）
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState('');
   const [launchCfg, setLaunchCfg] = useState(() => loadJson(LAUNCH_KEY, {}));
+  // 可复用提示词：多条 profile 并行时，同一句话要发给不同 agent
+  const [prompts, setPrompts] = useState(() => getPrompts());
   const [notifyState, setNotifyState] = useState(() => {
     if (typeof window === 'undefined' || typeof window.Notification !== 'function') return 'unsupported';
     return window.Notification.permission;
@@ -205,6 +213,17 @@ export default function AgentStatusDialog({ dialog }) {
     settledRef.current = next;
     setSettled(next);
     saveJson(SETTLED_KEY, [...next]);
+  };
+
+  /** 切换「静默」：隐藏但后台继续跑；出事（blocked/errored）会自动回到「需要你」 */
+  const toggleSnooze = (agent) => {
+    setSnoozed((prev) => {
+      const next = new Set(prev);
+      if (next.has(agent.id)) next.delete(agent.id);
+      else next.add(agent.id);
+      saveJson(SNOOZED_KEY, [...next]);
+      return next;
+    });
   };
 
   const load = useCallback(async () => {
@@ -414,10 +433,44 @@ export default function AgentStatusDialog({ dialog }) {
         session: agent.tmuxSession,
         text: body,
         steer,
+        /*
+         * answer vs task：
+         *   agent 正在等你回答时（blocked），发出去的是「回答」，
+         *   发完不应该把它当成「派了新任务」立刻移出「需要你」，
+         *   要等状态真正跃迁（离开 blocked）才移。
+         *   其余情况是派新任务。
+         */
+        mode: agent.state === 'blocked' ? 'answer' : 'task',
       });
       toast(steer ? '已打断并发送' : '已发送（会排队）');
       setDraft('');
       setExpanded(null);
+      await load();
+    } catch (err) {
+      toast(`发送失败：${err.message}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  /** 一键把保存的提示词发给某个 agent。 */
+  const sendPrompt = async (agent, item) => {
+    if (!agent.tmuxSession) {
+      toast('这个 agent 还没在运行');
+      return;
+    }
+    setBusy(agent.id);
+    try {
+      await postActionRaw('send', {
+        host: agent.host || (currentHost && currentHost.host) || '',
+        session: agent.tmuxSession,
+        text: item.text,
+        // blocked 状态下这条是在「回答」，不是派新任务
+        mode: agent.state === 'blocked' ? 'answer' : 'task',
+      });
+      touchPrompt(item.id);
+      setPrompts(getPrompts());
+      toast(`已发送「${item.label}」`);
       await load();
     } catch (err) {
       toast(`发送失败：${err.message}`);
@@ -450,6 +503,7 @@ export default function AgentStatusDialog({ dialog }) {
   /**
    * 一键重启：agent 退出 / 崩溃后用「原来的工作目录」重新拉起。
    * 优先用扫描到的工作目录，其次用用户保存的配置，最后留空（用 $HOME）。
+   * 如果进程还在，会把它原来带的额外参数（--model 等）一并重放。
    */
   const restart = async (agent) => {
     const cfg = launchCfg[agent.id] || {};
@@ -462,8 +516,11 @@ export default function AgentStatusDialog({ dialog }) {
         cwd,
         permissionMode: cfg.permissionMode || 'default',
         worktree: Boolean(cfg.worktree),
+        // 原样重放用户手动加的启动参数，避免重启后行为变化
+        extraArgs: agent.cmdline || '',
       });
-      toast(`已重启 ${agent.label || agent.name}${cwd ? `（${cwd}）` : ''}`);
+      const extra = agent.cmdline ? `，带 ${agent.cmdline}` : '';
+      toast(`已重启 ${agent.label || agent.name}${cwd ? `（${cwd}）` : ''}${extra}`);
       setExpanded(null);
       await load();
     } catch (err) {
@@ -484,10 +541,15 @@ export default function AgentStatusDialog({ dialog }) {
   const focusedLabel = (data && data.focusLabel) || focusSession;
 
   const grouped = useMemo(() => {
-    const map = { needs: [], working: [], idle: [], offline: [], settled: [] };
+    const map = { needs: [], working: [], snoozed: [], idle: [], offline: [], settled: [] };
     for (const agent of agents) {
-      if (settled.has(agent.id) && agent.state === 'idle') map.settled.push(agent);
-      else if (agent.state === 'blocked' || agent.state === 'errored') map.needs.push(agent);
+      /*
+       * 「需要你」永远优先：静默中的 agent 一旦 blocked / errored，
+       * 必须强制回到「需要你」——静默只是不想看它，不是不想知道它出事。
+       */
+      if (agent.state === 'blocked' || agent.state === 'errored') map.needs.push(agent);
+      else if (snoozed.has(agent.id)) map.snoozed.push(agent);
+      else if (settled.has(agent.id) && agent.state === 'idle') map.settled.push(agent);
       else if (agent.state === 'working') map.working.push(agent);
       else if (agent.state === 'idle') map.idle.push(agent);
       else map.offline.push(agent);
@@ -495,7 +557,7 @@ export default function AgentStatusDialog({ dialog }) {
     // 需要你：确认框优先于报错
     map.needs.sort((a, b) => (a.state === 'blocked' ? -1 : 1) - (b.state === 'blocked' ? -1 : 1));
     return map;
-  }, [agents, settled]);
+  }, [agents, settled, snoozed]);
 
   const needs = grouped.needs.length;
   const working = grouped.working.length;
@@ -559,6 +621,19 @@ export default function AgentStatusDialog({ dialog }) {
                 </button>
                 <button type="button" className="btn" onClick={() => stop(agent)} disabled={isBusy}>
                   停止
+                </button>
+                {/* 静默：收进「已静默」分组，但 agent 继续跑；出事会自动弹回来 */}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => toggleSnooze(agent)}
+                  title={
+                    snoozed.has(agent.id)
+                      ? '取消静默，移回列表'
+                      : '静默：收进「已静默」分组，但继续跑；遇确认框/报错会自动回到「需要你」'
+                  }
+                >
+                  {snoozed.has(agent.id) ? '取消静默' : '静默'}
                 </button>
                 <button
                   type="button"
@@ -634,7 +709,66 @@ export default function AgentStatusDialog({ dialog }) {
               <button type="button" className="btn" onClick={() => sendMessage(agent, true)} disabled={isBusy || !draft.trim()} title="先按 Esc 打断当前轮次，再发送">
                 打断并发送
               </button>
+              {/* 把这段文字存成可复用提示词，下次一键选给任意 agent */}
+              <button
+                type="button"
+                className="btn"
+                onClick={async () => {
+                  const text = draft.trim();
+                  if (!text) {
+                    toast('先输入内容再保存');
+                    return;
+                  }
+                  const label = await prompt({
+                    title: '保存为提示词',
+                    label: '短标题（留空用正文开头）',
+                    placeholder: '例如：检查部署状态',
+                    value: '',
+                    okLabel: '保存',
+                  });
+                  const item = savePrompt(text, label || '');
+                  if (item) {
+                    toast(`已保存提示词：${item.label}`);
+                    setDraft('');
+                  }
+                }}
+                disabled={isBusy || !draft.trim()}
+                title="存为可复用提示词"
+              >
+                存为提示词
+              </button>
             </div>
+            {/* 已有提示词：点一下直接发，省得重复手打 */}
+            {prompts.length ? (
+              <div className="hermes-prompts">
+                <span className="hermes-prompts-label">提示词</span>
+                {prompts.slice(0, 6).map((item) => (
+                  <span key={item.id} className="hermes-prompt-chip">
+                    <button
+                      type="button"
+                      className="btn hermes-prompt-send"
+                      onClick={() => sendPrompt(agent, item)}
+                      disabled={isBusy}
+                      title={item.text}
+                    >
+                      {item.label}
+                    </button>
+                    <button
+                      type="button"
+                      className="hermes-prompt-del"
+                      onClick={() => {
+                        removePrompt(item.id);
+                        setPrompts(getPrompts());
+                      }}
+                      title="删除这条提示词"
+                      aria-label={`删除提示词 ${item.label}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -804,7 +938,7 @@ export default function AgentStatusDialog({ dialog }) {
             <button type="button" className="hermes-group-head" onClick={() => toggleGroup(group.id)}>
               <span className="hermes-group-title">{group.label}</span>
               <span className="hermes-group-count">{list.length}</span>
-              {group.hint && needs > 0 && group.id === 'needs' ? (
+              {group.hint && (group.id === 'snoozed' || (needs > 0 && group.id === 'needs')) ? (
                 <span className="hermes-group-hint">{group.hint}</span>
               ) : null}
               <span className="hermes-group-toggle">{isCollapsed ? '▸' : '▾'}</span>

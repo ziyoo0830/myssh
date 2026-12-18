@@ -97,7 +97,11 @@ r = tracker.update([{ name: 'agent2', ...base, cpu: 8, preview: 'still thinking.
 check('持续工作不重复触发', r.events.length, 0);
 
 r = tracker.update([{ name: 'agent2', ...base, preview: 'y3138@x:~$ ' }]);
-check('工作 → 空闲：触发 finished', r.events.map((e) => e.kind), ['finished']);
+check('工作 → 空闲（只有提示符，无实质输出）：触发 finished-quiet', r.events.map((e) => e.kind), ['finished-quiet']);
+
+r = tracker.update([{ name: 'agent2', ...base, cpu: 9, preview: 'thinking again...' }]);
+r = tracker.update([{ name: 'agent2', ...base, preview: '改好了 3 个文件，测试全部通过\ny3138@x:~$ ' }]);
+check('工作 → 空闲（有实质输出）：触发 finished', r.events.map((e) => e.kind), ['finished']);
 
 r = tracker.update([{ name: 'agent2', ...base, preview: 'Overwrite? (y/n)' }]);
 check('空闲 → 等待：触发 blocked', r.events.map((e) => e.kind), ['blocked']);

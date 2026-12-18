@@ -1,0 +1,28 @@
+{
+  "name": "@local/sensenova-failover",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SenseNova multi-key, multi-model failover for model requests, plus an image-generation tool over the same key pool.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

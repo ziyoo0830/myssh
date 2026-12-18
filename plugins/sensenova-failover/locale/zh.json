@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SenseNova 故障转移",
+    "description": "模型请求失败时自动换到下一个 SenseNova key 和模型，并用同一组 key 生成图片。",
+    "detail": "docs/DETAIL.md"
+  }
+}
