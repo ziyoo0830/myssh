@@ -753,6 +753,18 @@ export function closePane(paneId) {
   state = { ...state, tabs: state.tabs.map((t) => (t.id === tab.id ? tab : t)) };
   emit();
   updateTitle();
+  /*
+   * 关闭窗格后剩余窗格会吃掉空出来的空间，但 xterm 不知道尺寸变了。
+   * ResizeObserver 在 flex 重排时不一定可靠，这里显式通知一次 ——
+   * 否则旧尺寸下继续输出就会刷屏/错行。
+   *
+   * 放到下一帧：等 React 把新的 flex 尺寸渲染到 DOM 上再 fit。
+   */
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('resize'));
+    });
+  }
 }
 
 export function closeActivePane() {

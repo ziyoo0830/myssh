@@ -1910,9 +1910,28 @@ export class TerminalSession {
   }
 
   copySelection() {
-    const text = this.term ? this.term.getSelection() : '';
-    if (!text) {
+    const raw = this.term ? this.term.getSelection() : '';
+    if (!raw) {
       this._notify('没有选中内容');
+      return;
+    }
+    /*
+     * 清理行尾空白。
+     *
+     * xterm 的缓冲区是定宽的：中文字符占 2 列，一行写不满时右边会补空格。
+     * 直接复制会把那些空格带进剪贴板 —— 中英文混排时尤其明显，
+     * 粘到别处就是一堆看不见的多余空格。
+     *
+     * 只去行尾（行首的空格可能是代码缩进，要保留）。
+     */
+    const text = raw
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+$/, ''))
+      .join('\n')
+      // 整段末尾的空行也去掉
+      .replace(/\n+$/, '');
+    if (!text) {
+      this._notify('没有可复制的内容');
       return;
     }
     writeClipboard(text).then((ok) => {
