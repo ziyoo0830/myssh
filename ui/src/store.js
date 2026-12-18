@@ -120,6 +120,12 @@ let state = {
   contextMenu: null,
   /* 窗格内的 agent 提示条：paneId -> { kind, text, at } */
   agentNotices: {},
+  /*
+   * 所有窗格里正在跑的 agent，key 是 paneId。
+   * 数据来源是终端里的 OSC 7501 上报（hermes 自己发的），不再远程扫描。
+   * Ctrl+K 面板直接读这里做汇总。
+   */
+  liveAgents: {},
   /* 后台监控汇总：需要介入 / 正在干活 的数量，用于标题栏计数 */
   agentSummary: { needs: 0, working: 0 },
   menuOpen: null,
@@ -207,6 +213,37 @@ function updateTitle() {
   const needs = (state.agentSummary && state.agentSummary.needs) || 0;
   if (needs > attention) attention = needs;
   document.title = attention ? `(${attention}) MySSH` : 'MySSH';
+}
+
+/**
+ * 某个窗格里的 agent 状态变了（来自终端 OSC 7501 上报）。
+ *
+ * 传 null 表示这个窗格里没有 agent 了（agent 退出 / state=clear）。
+ * 这些数据只活在内存里，不落盘 —— 窗格关掉就没了，符合"直接用 CLI 跑"的语义。
+ */
+export function setLiveAgent(paneId, agent) {
+  if (!paneId) return;
+  const next = { ...(state.liveAgents || {}) };
+  if (!agent) {
+    if (!next[paneId]) return;
+    delete next[paneId];
+  } else {
+    next[paneId] = { ...agent, paneId, at: Date.now() };
+  }
+  state = { ...state, liveAgents: next };
+  emit();
+  updateTitle();
+}
+
+/** 清掉某个窗格的 agent 记录（窗格关闭时调用）。 */
+export function clearLiveAgent(paneId) {
+  setLiveAgent(paneId, null);
+}
+
+/** 所有窗格里正在跑的 agent（Ctrl+K 面板用）。 */
+export function getLiveAgents() {
+  const map = state.liveAgents || {};
+  return Object.values(map).sort((a, b) => (b.at || 0) - (a.at || 0));
 }
 
 /** 后台监控把汇总写回来（用于标题栏计数） */

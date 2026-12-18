@@ -147,34 +147,18 @@ try {
     chips: [...document.querySelectorAll('.hermes-host')].map((el) => el.textContent.trim()),
   }));
   check('Ctrl+K 打开 Agent 状态面板', panel.title.includes('Agent 状态'), panel.title);
-  check('面板里有主机切换条（含「全部主机」）', panel.chips.includes('全部主机'), JSON.stringify(panel.chips));
-
-  await page.evaluate(() => {
-    const chip = [...document.querySelectorAll('.hermes-host')].find((el) => el.textContent.trim() === '全部主机');
-    if (chip) chip.click();
-  });
-  await sleep(1000);
-  await page.waitForFunction(() => document.body.textContent.includes('台主机'), { timeout: 20000 });
-  await sleep(1200);
-  const fleet = await page.evaluate(() => ({
-    title: (document.querySelector('.dialog-title') || {}).textContent || '',
-    tags: [...document.querySelectorAll('.hermes-hosttag')].map((el) => el.textContent.trim()),
+  /*
+   * 面板数据来源改了：现在是各窗格终端收到的 OSC 7501，
+   * 不再远程 SSH 扫 tmux，所以没有「全部主机」切换条和跨主机汇总。
+   * 这里只验证面板能正常打开、给出明确说明。
+   */
+  const panelBody = await page.evaluate(() => ({
+    empty: (document.querySelector('.hermes-empty') || {}).textContent || '',
+    hasLegend: Boolean(document.querySelector('.hermes-legend')),
     summary: (document.querySelector('.hermes-summary') || {}).textContent || '',
-    failures: [...document.querySelectorAll('.hermes-error')].map((el) => el.textContent.trim()),
-    rows: document.querySelectorAll('.hermes-row').length,
   }));
-  check('切到「全部主机」', fleet.title.includes('全部主机'), fleet.title);
-  check('汇总里带主机数量', /2 台主机/.test(fleet.summary), fleet.summary);
-  check(
-    '连不上的主机有失败提示',
-    fleet.failures.some((text) => text.includes('127.0.0.1') || text.includes('dead')),
-    JSON.stringify(fleet.failures)
-  );
-  check(
-    '每行标出 agent 所在主机',
-    fleet.rows === 0 || fleet.tags.length === fleet.rows,
-    `rows=${fleet.rows} tags=${fleet.tags.length}`
-  );
+  check('面板有空状态说明或 agent 列表', Boolean(panelBody.empty || panelBody.summary), panelBody.empty || panelBody.summary);
+  check('面板带状态图例', panelBody.hasLegend);
   if (SHOT) {
     await page.screenshot({ path: path.resolve(SHOT) });
     console.log(`  截图：${path.resolve(SHOT)}`);

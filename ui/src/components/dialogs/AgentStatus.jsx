@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  activatePane,
+  activateTab,
   activePane,
   bindPaneSession,
   closeDialog,
   confirm as confirmDialog,
+  getLiveAgents,
   getState,
   prompt,
   splitPane,
+  subscribe,
   toast,
   useApp,
 } from '../../store.js';
@@ -165,41 +169,15 @@ export default function AgentStatusDialog({ dialog }) {
   const pane = activePane();
   /* 快捷键那边会带进「当前窗格」的信息，面板只显示这个窗格里的 agent */
   const focus = (dialog.props && dialog.props.focus) || null;
-  const focusSession = (focus && focus.tmuxSession) || '';
-  const focusTail = focus && Array.isArray(focus.tail) ? focus.tail : [];
   /*
-   * 主机列表 = 当前窗口里连着的主机 + 会话管理器里保存的主机。
-   * 加上后者，「没开窗格」的服务器也能被一起监控（多主机总览）。
-   * 用会话 id 当 key：同一台机器上可能存了多个账号/端口的会话。
+   * 面板只汇总「当前打开的所有窗格」里的 agent。
+   *
+   * 没有多主机总览了：数据来自窗格终端收到的 OSC 7501，
+   * 只有真的在窗格里跑着 hermes 的才有状态可看。
    */
-  const hosts = useMemo(() => {
-    const list = [];
-    const add = (key, host, label) => {
-      if (!key || !host || list.some((item) => item.key === key)) return;
-      list.push({ key, host, label: label || host });
-    };
-    const tab = getState().tabs.find((t) => t.id === getState().activeTabId);
-    for (const p of (tab && tab.panes) || []) {
-      const session = p.session;
-      if (session && session.host) add(session.id || `host:${session.host}`, session.host, session.name);
-    }
-    const saved = (getState().data && getState().data.sessions) || [];
-    for (const session of saved) {
-      if (session.host) {
-        add(session.id, session.host, session.name || `${session.username || ''}@${session.host}`);
-      }
-    }
-    return list;
-  }, []);
-  const [hostKey, setHostKey] = useState(() => {
-    if (pane && pane.session && pane.session.host) {
-      return pane.session.id || `host:${pane.session.host}`;
-    }
-    if (hosts.length > 1) return '*';
-    return (hosts[0] && hosts[0].key) || '';
-  });
-  const fleet = hostKey === '*';
-  const currentHost = hosts.find((item) => item.key === hostKey) || null;
+  const hosts = [];
+  const fleet = false;
+  const currentHost = pane && pane.session ? { host: pane.session.host, label: pane.session.name } : null;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -242,190 +220,64 @@ export default function AgentStatusDialog({ dialog }) {
     });
   };
 
-  const load = useCallback(async () => {
-    if (!fleet && !currentHost) {
-      setError('请先打开一个到这个主机的会话');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      let json;
-      if (fleet) {
-        const res = await fetch('/api/agents/fleet');
-        const text = await res.text();
-        try {
-          json = JSON.parse(text);
-        } catch {
-          throw new Error(`接口返回异常（HTTP ${res.status}）：${text.slice(0, 80)}`);
-        }
-        if (!res.ok) throw new Error(json.error || '探测失败');
-        /*
-         * 多主机时不同服务器上可能有同名 agent（都叫 agent2），
-         * 所以 id 里带上主机，避免 tracker / 已读 / 归档互相串。
-         */
-        const failures = [];
-        const merged = [];
-        for (const item of json.hosts || []) {
-          if (!item.ok) {
-            failures.push({ host: item.host, label: item.label || item.host, error: item.error });
-            continue;
-          }
-          const sessionKey = item.sessionId || item.host;
-          for (const agent of item.agents || []) {
-            merged.push({
-              ...agent,
-              host: item.host,
-              hostLabel: item.label || item.host,
-              hostKey: sessionKey,
-              id: `${sessionKey}|${agent.id}`,
-            });
-          }
-        }
-        json = { ...json, agents: merged, failures, hostCount: (json.hosts || []).length };
-      } else {
-        const res = await fetch(`/api/agents/scan?host=${encodeURIComponent(currentHost.host)}`);
-        const text = await res.text();
-        try {
-          json = JSON.parse(text);
-        } catch {
-          throw new Error(`接口返回异常（HTTP ${res.status}）：${text.slice(0, 80)}`);
-        }
-        if (!res.ok) throw new Error(json.error || '探测失败');
-        /*
-         * 不再把列表收窄到当前窗格那个 agent。
-         * 同一台服务器上跑多个 profile 时，用户想看的是这台机器上的全部 agent；
-         * 当前窗格对应的那个用 focusLabel 标出来即可。
-         */
-        const current = pickCurrentAgent(json.agents || [], focusSession, focusTail);
-        json = {
-          ...json,
-          focusLabel: current ? current.label : '',
-          focusAgentId: current ? current.id : '',
-        };
-      }
-
-      const { agents, events } = tracker.current.update(
-        (json.agents || []).map((a) => ({ ...a, name: a.id }))
-      );
-      const byId = new Map((json.agents || []).map((a) => [a.id, a]));
-      // tracker 用 id 当 name 跟踪状态，这里合并回来时要还原成真实的 agent 名
-      setData({
-        ...json,
-        agents: agents.map((tracked) => {
-          const original = byId.get(tracked.name) || {};
-          return { ...original, state: tracked.state, reason: tracked.reason, changed: tracked.changed, since: tracked.since, elapsed: tracked.elapsed, name: original.name || tracked.name, id: tracked.name };
-        }),
-      });
-
-      // 干完的自动归档；重新开干就复活
-      let settledChanged = false;
-      const nextSettled = new Set(settledRef.current);
-      for (const event of events) {
-        if (event.kind === 'finished' && nextSettled.has(event.name) === false) {
-          nextSettled.add(event.name);
-          settledChanged = true;
-        } else if (event.kind === 'started' && nextSettled.has(event.name)) {
-          nextSettled.delete(event.name);
-          settledChanged = true;
-        }
-      }
-      if (settledChanged) persistSettled(nextSettled);
-
-      if (events.length) {
-        const marked = [];
-        for (const event of events) {
-          const agent = (json.agents || []).find((a) => a.id === event.name) || {};
-          const name = agent.label || agent.name || event.name;
-          toast(EVENT_TEXT[event.kind] ? EVENT_TEXT[event.kind](name) : `${name}: ${event.state}`);
-          if (event.kind !== 'started') {
-            marked.push(event.name);
-            notifyAgent(event.kind, { ...agent, state: event.state });
-          }
-        }
-        if (marked.length) {
-          setUnread((prev) => {
-            const merged = new Set(prev);
-            marked.forEach((n) => merged.add(n));
-            return merged;
-          });
-        }
-      }
-    } catch (err) {
-      setError(err.message || '探测失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [currentHost, fleet, focusSession, focusTail]);
+  /**
+   * 面板数据来自 store 里的 liveAgents —— 也就是各窗格里终端收到的 OSC 7501。
+   *
+   * 不再远程 SSH 进去扫 tmux：用户是直接在窗格里跑 hermes agent2 的，
+   * agent 自己会通过 OSC 7501 上报状态，比抓画面准，也不用多开连接。
+   */
+  const load = useCallback(() => {
+    const live = getLiveAgents();
+    setData({
+      agents: live.map((a) => ({
+        id: a.paneId,
+        name: a.label || a.kind,
+        label: a.label || a.kind,
+        kind: a.kind,
+        state: a.state,
+        stateLabel: a.stateLabel,
+        message: a.message || '',
+        running: true,
+        host: a.host,
+        hostLabel: a.username ? `${a.username}@${a.host}` : a.host,
+        paneName: a.paneName,
+        // 没有 tmuxSession：这些 agent 就在窗格里，点「前台」不需要再 attach
+        tmuxSession: '',
+      })),
+    });
+  }, []);
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, fleet ? 6000 : 4000);
-    return () => clearInterval(timer);
-  }, [load, fleet]);
+    /*
+     * store 每次变动（OSC 上报会触发 emit）就重读一遍。
+     * 比轮询快，也不会空转。
+     */
+    const unsubscribe = subscribe(() => load());
+    return unsubscribe;
+  }, [load]);
 
+  /**
+   * 跳到这个 agent 所在的窗格。
+   *
+   * 现在 agent 是用户直接在窗格里跑起来的（不用 tmux），
+   * 所以「前台」就是把那个窗格切到前面，不是再开一个新连接 attach。
+   */
   const attach = (agent) => {
-    if (!pane || !pane.session || !agent.tmuxSession) {
-      toast('这个 agent 没有 tmux 会话，无法接管');
+    const s = getState();
+    const tab = s.tabs.find((t) => t.panes.some((p) => p.id === agent.id));
+    if (!tab) {
+      toast('这个 agent 所在的窗格已经关掉了');
       return;
     }
-    /*
-     * 多主机总览里，agent 可能不在当前窗格那台机器上；
-     * 这时用会话管理器里保存的同一台主机的配置去连，别用错密码。
-     */
-    let base = pane.session;
-    if (agent.host && agent.host !== pane.session.host) {
-      const saved = ((getState().data && getState().data.sessions) || []).find(
-        (item) => item.host === agent.host
-      );
-      if (!saved) {
-        toast(`没有保存 ${agent.host} 的会话，无法前台接入`);
-        return;
-      }
-      base = saved;
-    }
-    const session = {
-      ...base,
-      name: agent.tmuxSession,
-      startCommand: `tmux attach -t ${agent.tmuxSession}`,
-    };
     setUnread((prev) => {
       const merged = new Set(prev);
       merged.delete(agent.id);
       return merged;
     });
+    activateTab(tab.id);
+    activatePane(tab.id, agent.id);
     close();
-    const created = splitPane(pane.id, 'row', { empty: true });
-    if (!created) {
-      toast('窗格数量已达上限');
-      return;
-    }
-    bindPaneSession(created.id, session);
-    toast(`正在右侧窗格接入 ${agent.label || agent.name}`);
-  };
-
-  const stop = async (agent) => {
-    const label = agent.label || agent.name;
-    const yes = await confirmDialog({
-      title: `停止 ${label}？`,
-      message: `会在服务器上执行 tmux kill-session -t ${agent.tmuxSession}。agent 里没保存的进度会丢失。`,
-      okLabel: '停止',
-      danger: true,
-    });
-    if (!yes) return;
-    setBusy(agent.id);
-    try {
-      await postActionRaw('stop', {
-        host: agent.host || (currentHost && currentHost.host) || '',
-        session: agent.tmuxSession,
-      });
-      toast(`已停止 ${label}`);
-      await load();
-    } catch (err) {
-      toast(`停止失败：${err.message}`);
-    } finally {
-      setBusy('');
-    }
   };
 
   /** 一键审批：把确认框里的选项做成按钮 */
@@ -450,7 +302,7 @@ export default function AgentStatusDialog({ dialog }) {
 
   const agents = (data && data.agents) || [];
   /* 有 focus 时面板只属于当前窗格，标题直接用 agent / 会话名 */
-  const focusedLabel = (data && data.focusLabel) || focusSession;
+  const focusedLabel = (data && data.focusLabel) || '';
 
   const grouped = useMemo(() => {
     const map = { needs: [], working: [], snoozed: [], idle: [], offline: [], settled: [] };
@@ -602,6 +454,7 @@ export default function AgentStatusDialog({ dialog }) {
         {[
           ['working', '工作中'],
           ['blocked', '等待输入'],
+          ['done', '已完成'],
           ['idle', '空闲'],
           ['errored', '异常'],
           ['offline', '未启动'],

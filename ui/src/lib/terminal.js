@@ -4,7 +4,15 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { themeOf } from './themes.js';
 import { detectScreen, applyTransition, labelFor, STATE_LABEL } from './agent-detect.js';
-import { getState, updateTab, toast, confirm as confirmDialog, showAgentNotice } from '../store.js';
+import {
+  getState,
+  updateTab,
+  toast,
+  confirm as confirmDialog,
+  showAgentNotice,
+  setLiveAgent,
+  clearLiveAgent,
+} from '../store.js';
 
 const MAX_FONT = 40;
 const MIN_FONT = 8;
@@ -1021,6 +1029,8 @@ export class TerminalSession {
       this.agent = null;
       this.agentViewed = this._isActive();
       this._update({ agent: null, agentViewed: this.agentViewed });
+      // 窗格里没有 agent 了：从汇总里摘掉
+      if (this.paneId) clearLiveAgent(this.paneId);
       if (hadAgent && this.lastAgentKey !== 'unknown') {
         this.lastAgentKey = 'unknown';
         this.send({ type: 'agent-status', state: 'unknown', kind: '', source: 'screen' });
@@ -1040,6 +1050,24 @@ export class TerminalSession {
       at: Date.now(),
     };
     this._update({ agent: this.agent, agentViewed: this.agentViewed });
+
+    /*
+     * 汇总到 store，供 Ctrl+K 面板读取。
+     * 只有 OSC 上报的才算数 —— 那是 agent 自己说的；
+     * 屏幕猜测的状态不往汇总里塞，避免面板里出现假数据。
+     */
+    if (this.paneId && this.agent.source === 'osc') {
+      setLiveAgent(this.paneId, {
+        kind: this.agent.kind,
+        label: this.agent.label,
+        state: this.agent.state,
+        stateLabel: this.agent.stateLabel,
+        message: this.agent.message,
+        host: (this.session && this.session.host) || '',
+        username: (this.session && this.session.username) || '',
+        paneName: (this.session && this.session.name) || '',
+      });
+    }
 
     const key = `${state}:${this.agent.kind}:${this.agent.source}:${
       this.agent.evidence && this.agent.evidence.ruleId ? this.agent.evidence.ruleId : ''

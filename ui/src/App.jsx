@@ -8,7 +8,6 @@ import DialogHost from './components/DialogHost.jsx';
 import ContextMenu from './components/ContextMenu.jsx';
 import ToastHost from './components/ToastHost.jsx';
 import { useShortcuts } from './lib/shortcuts.js';
-import { startAgentMonitor } from './lib/agent-monitor.js';
 // Loaded last so it can refine every component style below it.
 import './macos.css';
 import './crt.css';
@@ -47,7 +46,10 @@ export default function App() {
   useEffect(() => {
     init();
   }, []);
-  useEffect(() => startAgentMonitor(), []);
+  /*
+   * 不再启动后台远程监控：agent 状态来自终端里的 OSC 7501 上报，
+   * 由 TerminalSession 自己推给 store，不需要定时 SSH 扫描。
+   */
   // 首次启动介绍一次 agent 自动汇报（只显示一次）
   useEffect(() => {
     const timer = setTimeout(() => {
