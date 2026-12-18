@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { activatePane, activateTab, closeDialog, getLiveAgents, getState, subscribe, useApp } from '../../store.js';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { activatePane, activateTab, closeDialog, getLiveAgents, getState, subscribe } from '../../store.js';
 import DialogShell from './DialogShell.jsx';
 import Icon from '../Icon.jsx';
 import { STATE_ICON, STATE_LABEL } from '../../lib/agent-state.js';
@@ -15,12 +15,35 @@ import { STATE_ICON, STATE_LABEL } from '../../lib/agent-state.js';
  *   - profile 名：用户敲的命令（因为 OSC 里只有 app=hermes，没有 profile）
  */
 export default function AgentStatusDialog({ dialog }) {
-  useApp();
+  /*
+   * 注意：这里刻意不调 useApp()。
+   *
+   * useApp() 订阅整个 store，OSC 状态一上报就整面板重渲染一次。
+   * 面板只需要 agent 列表，已经通过下面的 subscribe + load() 自己拿了，
+   * 订阅全局反而会造成无谓的重渲染（也就是看到的闪动）。
+   */
   const close = () => closeDialog(dialog.id, true);
   const [rows, setRows] = useState([]);
   const [remote, setRemote] = useState([]);
   const [remoteErr, setRemoteErr] = useState('');
   const [remoteHost, setRemoteHost] = useState('');
+
+  /*
+   * 防抖用的签名：内容没变就不 setState。
+   *
+   * 面板会跟着 store 的每次 emit 重读（OSC 上报很频繁），
+   * 如果每次都无条件 setRows，整张表会不停重渲染 —— 看起来就是闪动。
+   * 拿一个字符串签名比一比，真变了才更新。
+   */
+  const rowsSigRef = useRef('');
+  const remoteSigRef = useRef('');
+  /*
+   * remote / remoteHost 用 ref 镜像一份。
+   * 这样 load 的依赖数组是空的，引用永远稳定 —— 否则 remote 一变，
+   * load 重建 → 下面的 effect 重跑 → 退订再订阅，白白折腾。
+   */
+  const remoteRef = useRef([]);
+  const remoteHostRef = useRef('');
 
   /*
    * 两个数据源合并：
@@ -44,7 +67,7 @@ export default function AgentStatusDialog({ dialog }) {
 
     const localNames = new Set(local.map((r) => r.profile));
     const merged = [...local];
-    for (const r of remote) {
+    for (const r of remoteRef.current) {
       // 窗格里已经在看这个 profile 了，就不重复列
       if (localNames.has(r.name)) continue;
       merged.push({
@@ -55,13 +78,21 @@ export default function AgentStatusDialog({ dialog }) {
         state: r.running ? 'external' : 'offline',
         // 用半角括号：全角（）在这一列里空隙太大
         stateLabel: r.running ? '运行中 (外部)' : '未启动',
-        host: remoteHost || '',
+        host: remoteHostRef.current || '',
         username: '',
         external: true,
       });
     }
-    setRows(merged);
-  }, [remote, remoteHost]);
+    /*
+     * 只有内容真的变了才 setState。
+     * 签名取"每行的关键字段"，顺序无关紧要（load 内部顺序稳定）。
+     */
+    const sig = merged.map((r) => `${r.key}|${r.profile}|${r.state}|${r.stateLabel}`).join(';');
+    if (sig !== rowsSigRef.current) {
+      rowsSigRef.current = sig;
+      setRows(merged);
+    }
+  }, []);
 
   /* 远程扫描：只扫当前窗格所在的主机，每 8 秒一次 */
   useEffect(() => {
@@ -72,6 +103,7 @@ export default function AgentStatusDialog({ dialog }) {
       return (p && p.session && p.session.host) || '';
     })();
     setRemoteHost(host);
+    remoteHostRef.current = host;
     if (!host) return undefined;
 
     let alive = true;
@@ -85,7 +117,19 @@ export default function AgentStatusDialog({ dialog }) {
           return;
         }
         setRemoteErr('');
-        setRemote(json.agents || []);
+        /*
+         * 每 8 秒轮询一次，但内容通常不变。
+         * 无条件 setRemote 会让整张表每 8 秒重渲染一次 —— 闪动就是这么来的。
+         */
+        const next = json.agents || [];
+        const sig = next.map((a) => `${a.name}|${a.running}|${a.pid || ''}`).join(';');
+        if (sig !== remoteSigRef.current) {
+          remoteSigRef.current = sig;
+          remoteRef.current = next;
+          setRemote(next);
+          // 远程数据变了要重算表格（load 的依赖是空的，不会自动触发）
+          load();
+        }
       } catch (err) {
         if (alive) setRemoteErr(err.message || '读取失败');
       }
@@ -96,7 +140,7 @@ export default function AgentStatusDialog({ dialog }) {
       alive = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [load]);
 
   useEffect(() => {
     load();
