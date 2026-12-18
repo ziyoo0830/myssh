@@ -57,7 +57,12 @@ const PROBE_SCRIPT = [
   `echo ${MARK.preview}`,
   'tmux ls -F "#{session_name}" 2>/dev/null | head -20 | while read -r s; do',
   '  echo "~~$s"',
-  '  tmux capture-pane -p -J -t "$s" -S -14 2>/dev/null | tail -14',
+  /*
+   * 注意：这里不能接 `| tail -14`。tmux capture-pane 在非交互 exec 环境里
+   * 把内容写进 pty，套一层管道会让它变成空输出 —— 结果就是面板永远显示
+   * 「空闲」（画面为空）。-S -14 本身已经限定了取最近 14 行，不需要 tail。
+   */
+  '  tmux capture-pane -p -J -t "$s" -S -14 2>/dev/null',
   'done',
   `echo ${MARK.end}`,
 ].join('\n');
