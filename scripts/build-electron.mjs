@@ -334,6 +334,17 @@ function brandRuntime() {
     if (!isFile(sourceExe)) fail('Electron runtime did not contain electron.exe');
     fs.rmSync(targetExe, { force: true });
     fs.renameSync(sourceExe, targetExe);
+    /*
+     * exe 只是 electron.exe 改名而来，它的时间戳会一直是 electron 包的下载时间，
+     * 看起来像"没更新过"。这里把时间刷成构建时间，方便一眼确认部署的是新版本。
+     * 只是改时间戳，不动内容。
+     */
+    try {
+      const now = new Date();
+      fs.utimesSync(targetExe, now, now);
+    } catch (err) {
+      log(`could not touch MySSH.exe mtime: ${err && err.message ? err.message : err}`);
+    }
     log('electron.exe -> MySSH.exe');
     return targetExe;
   }
