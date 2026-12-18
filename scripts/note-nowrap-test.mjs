@@ -99,7 +99,12 @@ if (note) {
   check('说明只有一行', lines === 1, `内容高 ${contentHeight.toFixed(1)}px / 行高 ${note.lineHeight}px ≈ ${lines} 行`);
   check('white-space 是 nowrap', note.whiteSpace === 'nowrap', note.whiteSpace);
   check('文字没被截断', note.scrollWidth <= note.clientWidth + 1, `scroll=${note.scrollWidth} client=${note.clientWidth}`);
-  check('文案已精简', note.text.length <= 45, `${note.text.length} 字：${note.text}`);
+  // 文案要完整：包含前后两半
+  check(
+    '文案完整（含后半句）',
+    /只能看出在不在跑/.test(note.text) && /窗格里的上报/.test(note.text),
+    `${note.text.length} 字`
+  );
 }
 
 check('没有页面错误', errs.length === 0, errs.slice(0, 2).join(' | '));
