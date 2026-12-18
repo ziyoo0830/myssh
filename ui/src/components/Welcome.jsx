@@ -1,26 +1,6 @@
 import React from 'react';
-import { closeAllTabs, openDialog, openSession, toast, useApp } from '../store.js';
+import { openDialog, openSession, quitApp, useApp } from '../store.js';
 import Icon from './Icon.jsx';
-
-/** 退出程序：桌面版直接关窗口，浏览器版只能尽量关掉标签页。 */
-function quitApp() {
-  const api = typeof window !== 'undefined' ? window.__mysshWindow : null;
-  if (api && api.active) {
-    api.close();
-    return;
-  }
-  try {
-    closeAllTabs();
-  } catch {
-    /* ignore */
-  }
-  try {
-    window.close();
-  } catch {
-    /* ignore */
-  }
-  toast('浏览器不允许脚本关闭窗口，请直接关闭这个标签页');
-}
 
 /** 首页只放最常用的几条，一条一行。 */
 const TIPS = [
