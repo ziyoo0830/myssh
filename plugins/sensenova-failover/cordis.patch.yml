@@ -1,4 +1,0 @@
-- insert:
-    - id: sensenova-failover
-      name: '@local/sensenova-failover'
-      config: {}

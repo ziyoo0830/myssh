@@ -17,3 +17,7 @@ desktop-electron/.tools/
 Thumbs.db
 .vscode/
 .idea/
+
+# DSH 符号链接目录与第三方工作区，不属于本项目
+plugins/
+wb-gateway/

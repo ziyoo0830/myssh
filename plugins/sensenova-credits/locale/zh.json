@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "SenseNova 积分统计",
-    "description": "把 SenseNova 控制台页面文本解析成按账号、按积分池的用量数据，并附带可重复使用的采集步骤（技能）。",
-    "detail": "docs/DETAIL.md"
-  }
-}
