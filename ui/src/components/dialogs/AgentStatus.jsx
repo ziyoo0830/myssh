@@ -447,6 +447,32 @@ export default function AgentStatusDialog({ dialog }) {
     }
   };
 
+  /**
+   * 一键重启：agent 退出 / 崩溃后用「原来的工作目录」重新拉起。
+   * 优先用扫描到的工作目录，其次用用户保存的配置，最后留空（用 $HOME）。
+   */
+  const restart = async (agent) => {
+    const cfg = launchCfg[agent.id] || {};
+    const cwd = agent.cwd || cfg.cwd || '';
+    setBusy(agent.id);
+    try {
+      await postActionRaw('launch', {
+        host: agent.host || (currentHost && currentHost.host) || '',
+        agent: agent.name,
+        cwd,
+        permissionMode: cfg.permissionMode || 'default',
+        worktree: Boolean(cfg.worktree),
+      });
+      toast(`已重启 ${agent.label || agent.name}${cwd ? `（${cwd}）` : ''}`);
+      setExpanded(null);
+      await load();
+    } catch (err) {
+      toast(`重启失败：${err.message}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
   const patchLaunchCfg = (id, patch) => {
     const next = { ...launchCfg, [id]: { ...(launchCfg[id] || {}), ...patch } };
     setLaunchCfg(next);
@@ -511,6 +537,11 @@ export default function AgentStatusDialog({ dialog }) {
           {agent.state === 'working' && <span className="hermes-pulse" aria-hidden="true" />}
           {agent.since ? <span className="hermes-up">{formatAgo(agent.elapsed)}</span> : null}
           {agent.uptimeSeconds ? <span className="hermes-up">· 运行 {formatUptime(agent.uptimeSeconds)}</span> : null}
+          {agent.cwd ? (
+            <span className="hermes-cwd" title={`工作目录：${agent.cwd}（重启时用这个目录）`}>
+              {agent.cwd.replace(/^.*\//, '') || '/'}
+            </span>
+          ) : null}
           {unread.has(agent.id) && <span className="hermes-new">有更新</span>}
           <span className="hermes-actions">
             {agent.running && agent.tmuxSession && (
@@ -529,17 +560,38 @@ export default function AgentStatusDialog({ dialog }) {
                 <button type="button" className="btn" onClick={() => stop(agent)} disabled={isBusy}>
                   停止
                 </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => restart(agent)}
+                  disabled={isBusy}
+                  title={`用相同工作目录重新拉起${agent.cwd ? `：${agent.cwd}` : ''}`}
+                >
+                  重启
+                </button>
               </>
             )}
             {!agent.running && (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setExpanded(open ? null : agent.id)}
-                title="配置并启动"
-              >
-                启动
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setExpanded(open ? null : agent.id)}
+                  title="配置并启动"
+                >
+                  启动
+                </button>
+                {/* agent 已经退出：一键用原目录重新拉起 */}
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => restart(agent)}
+                  disabled={isBusy}
+                  title={`用相同工作目录重新拉起${agent.cwd ? `：${agent.cwd}` : ''}`}
+                >
+                  重启
+                </button>
+              </>
             )}
           </span>
         </div>
@@ -655,6 +707,24 @@ export default function AgentStatusDialog({ dialog }) {
         </>
       }
     >
+      {/* 状态图例：把「语义状态点」的含义摆出来，用户不用猜颜色 */}
+      <div className="hermes-legend" aria-label="状态图例">
+        {[
+          ['working', '工作中'],
+          ['blocked', '等待输入'],
+          ['idle', '空闲'],
+          ['errored', '异常'],
+          ['offline', '未启动'],
+        ].map(([state, label]) => (
+          <span key={state} className="hermes-legend-item">
+            <span className={`hermes-dot ${state}`} aria-hidden="true">
+              <Icon name={STATE_ICON[state] || 'info'} />
+            </span>
+            {label}
+          </span>
+        ))}
+      </div>
+
       {error && <div className="hermes-error">{error}</div>}
       {!error && data && data.failures && data.failures.length ? (
         <div className="hermes-error">

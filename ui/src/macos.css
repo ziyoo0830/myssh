@@ -1278,6 +1278,39 @@ html[data-theme='dark'] {
 .hermes-dot.idle { color: #30d158; }
 .hermes-dot.blocked { color: #ff453a; }
 .hermes-dot.errored { color: #ff9f0a; }
+.hermes-dot.offline { color: var(--text-3); }
+.hermes-dot.done { color: #30d158; }
+/* 工作目录：重启时会回到这里，所以放在状态旁边让用户看得见 */
+.hermes-cwd {
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 状态图例：语义状态点的说明条 */
+.hermes-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--text-3);
+}
+.hermes-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.hermes-legend-item .hermes-dot {
+  width: 14px;
+  height: 14px;
+}
 .hermes-name { font-weight: 600; font-size: 12.5px; }
 .hermes-state { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: var(--panel-hover); color: var(--text-2); }
 .hermes-state.working { color: #0a84ff; }

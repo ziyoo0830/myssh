@@ -36,7 +36,7 @@ const PROBE_SCRIPT = [
   `echo ${MARK.procs}`,
   'ps -eo pid,pcpu,etimes,args 2>/dev/null | grep -E "hermes-agent/.hermes/bin/hermes|$BIN/(hermes|agent[0-9]+)" | grep -v grep',
   `echo ${MARK.panes}`,
-  'tmux list-panes -a -F "#{session_name}|#{pane_pid}|#{pane_current_command}" 2>/dev/null',
+  'tmux list-panes -a -F "#{session_name}|#{pane_pid}|#{pane_current_command}|#{pane_current_path}" 2>/dev/null',
   /*
    * ps 的 pcpu 是「进程生命周期平均值」，agent 干完活后还会挂着很高的旧值，
    * 所以这里采样两次 /proc/<pid>/stat 自己算瞬时占用。
@@ -51,7 +51,8 @@ const PROBE_SCRIPT = [
   '  T=$(awk "{print \\$14+\\$15}" /proc/$p/stat 2>/dev/null)',
   '  PP=$(awk "/^PPid:/{print \\$2}" /proc/$p/status 2>/dev/null)',
   '  C=$(tr "\\000" " " < /proc/$p/cmdline 2>/dev/null)',
-  '  echo "A $p $T $PP $C"',
+  '  D=$(readlink /proc/$p/cwd 2>/dev/null)',
+  '  echo "A $p $T $PP $C ||CWD||$D"',
   'done',
   `echo ${MARK.preview}`,
   'tmux ls -F "#{session_name}" 2>/dev/null | head -20 | while read -r s; do',
@@ -272,8 +273,8 @@ function sections(raw) {
       .map((l) => l.trim())
       .filter(Boolean)
       .map((line) => {
-        const [session, pid, command] = line.split('|');
-        return { session, pid: Number(pid), command: command || '' };
+        const [session, pid, command, cwd] = line.split('|');
+        return { session, pid: Number(pid), command: command || '', cwd: cwd || '' };
       }),
     /*
      * 瞬时 CPU：探测脚本采样两次 /proc/<pid>/stat，这里算差值。
@@ -284,6 +285,7 @@ function sections(raw) {
       const after = new Map();
       const profiles = new Map();
       const parents = new Map();
+      const cwds = new Map();
       let hz = 100;
       for (const line of get(MARK.cpu).split('\n')) {
         const trimmed = line.trim();
@@ -297,10 +299,18 @@ function sections(raw) {
           const pid = Number(parts[1]);
           after.set(pid, Number(parts[2]) || 0);
           parents.set(pid, Number(parts[3]) || 0);
-          const cmd = parts.slice(4).join(' ');
+          const raw = parts.slice(4).join(' ');
+          /*
+           * 探测脚本在命令行后面用 ||CWD|| 分隔符拼了进程的工作目录
+           * （readlink /proc/<pid>/cwd）。没有 tmux 会话时靠它拿 cwd。
+           */
+          const cut = raw.indexOf('||CWD||');
+          const cmd = cut >= 0 ? raw.slice(0, cut) : raw;
+          const cwd = cut >= 0 ? raw.slice(cut + 7).trim() : '';
           const byFlag = cmd.match(/-p\s+([A-Za-z0-9_-]+)/);
           const byPath = cmd.match(/\/(hermes|agent[0-9]+)(?:\s|$)/);
           profiles.set(pid, byFlag ? byFlag[1] : byPath ? byPath[1] : '');
+          if (cwd) cwds.set(pid, cwd);
         }
       }
       const out = {};
@@ -323,7 +333,7 @@ function sections(raw) {
           if (parentPid === Number(pid) && out[childPid]) totalByProfile[profile] += out[childPid];
         }
       }
-      return { byPid: out, profileOf: Object.fromEntries(profiles), totalByProfile };
+      return { byPid: out, profileOf: Object.fromEntries(profiles), totalByProfile, cwdByPid: Object.fromEntries(cwds) };
     })(),
     previews: (() => {
       const map = {};
@@ -393,6 +403,12 @@ export const PROVIDERS = [
         const cpu = live !== undefined ? live : proc ? proc.cpu : 0;
         const verdict = running ? stateOf(preview, cpu, true) : { state: 'offline', reason: '没有进程也没有 tmux 会话' };
         const blocked = verdict.state === 'blocked';
+        // 工作目录：重启时用它把 agent 拉回原来的目录。
+        // 优先取 tmux 窗格路径；没有 tmux 会话时退回到进程的 /proc/<pid>/cwd。
+        const pane = ctx.panes.find((p) => p.session === tmuxName) || null;
+        const procCwd =
+          proc && ctx.cpuByPid && ctx.cpuByPid.cwdByPid ? ctx.cpuByPid.cwdByPid[proc.pid] || '' : '';
+        const cwd = (pane && pane.cwd) || procCwd || '';
         return {
           id: `hermes:${name}`,
           provider: 'hermes',
@@ -403,6 +419,7 @@ export const PROVIDERS = [
           inTmux: Boolean(sess),
           attached: Boolean(sess && sess.attached),
           running,
+          cwd: cwd,
           pid: proc ? proc.pid : null,
           cpu: Math.round(cpu * 10) / 10,
           uptimeSeconds: proc ? proc.etimes : null,
@@ -441,10 +458,15 @@ export const PROVIDERS = [
           inTmux: true,
           attached: Boolean((ctx.sessions.find((s) => s.name === pane.session) || {}).attached),
           running: true,
+          cwd: pane.cwd || '',
           pid: pane.pid,
           cpu: proc ? proc.cpu : 0,
           uptimeSeconds: null,
-          state: stateOf(preview, proc ? proc.cpu : 0, true),
+          // stateOf 返回 { state, reason }，这里只取状态字符串
+          ...(() => {
+            const verdict = stateOf(preview, proc ? proc.cpu : 0, true);
+            return { state: verdict.state, reason: verdict.reason };
+          })(),
           preview,
           lastActivity: null,
         });
