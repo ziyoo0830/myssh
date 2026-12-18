@@ -324,12 +324,19 @@ try {
       tip: [...document.querySelectorAll('.hermes-notify-tip')].map((el) => el.textContent.trim()),
       chips: document.querySelectorAll('.hermes-host').length,
     }));
-    check('Ctrl+K 只列出当前窗格的 agent', focused.rows.length === 1 && focused.rows[0].includes('hermes-agent2'), JSON.stringify(focused.rows));
-    check('面板标题就是当前窗格的 agent', focused.title.includes('hermes-agent2'), focused.title);
-    check('当前窗格模式下不再显示主机切换条', focused.chips === 0, String(focused.chips));
+    /*
+     * 面板按「服务器」列 agent，不再收窄到当前窗格那一个。
+     * 同一台机器上的 profile 应该一次全看到，当前窗格那个只做高亮。
+     */
     check(
-      '提示「要操作别的 agent 先切窗格」',
-      focused.tip.some((text) => text.includes('切到它所在的窗格')),
+      'Ctrl+K 列出这台服务器上的全部 agent',
+      focused.rows.length >= 1 && focused.rows.some((r) => r.includes('hermes-agent2')),
+      JSON.stringify(focused.rows)
+    );
+    check('面板标题按服务器显示', focused.title.includes('Agent 状态'), focused.title);
+    check(
+      '提示说明当前窗格是哪个（不再要求切窗格）',
+      focused.tip.some((text) => text.includes('当前窗格')),
       JSON.stringify(focused.tip)
     );
     if (SHOT) {

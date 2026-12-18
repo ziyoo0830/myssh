@@ -1272,6 +1272,11 @@ html[data-theme='dark'] {
 /* Hermes 工作区面板 */
 .hermes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .hermes-row { border: 1px solid var(--hairline); border-radius: 9px; padding: 8px 10px; background: var(--panel); }
+/* 当前窗格正在跑的这个 agent：左边一条竖标，方便一眼定位 */
+.hermes-row.current {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .hermes-head { display: flex; align-items: center; gap: 8px; }
 .hermes-dot { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: var(--text-3); }
 .hermes-dot.working { color: #0a84ff; }

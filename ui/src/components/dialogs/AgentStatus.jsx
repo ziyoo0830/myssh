@@ -118,15 +118,23 @@ function scoreTail(tail, preview) {
 }
 
 /**
- * Ctrl+K 只显示当前窗格里的 agent：
- *   1) 窗格绑定了 tmux 会话（点「前台」进来）→ 按 tmux 会话名取
+ * 找出「当前窗格对应的那个 agent」，只用来高亮，不再收窄列表。
+ *
+ * 以前这里会把列表收窄到只剩一个 agent。问题是：同一台服务器上跑着 4 个
+ * profile，按 Ctrl+K 却只能看到 1 个，还得切窗格才能看别的 —— 但它们本来
+ * 就在同一台机器上，用户想看的是「这台服务器上的所有 agent」。
+ *
+ * 现在按服务器显示全部，只把当前窗格那个标出来。
+ *
+ * 匹配优先级：
+ *   1) 窗格绑定了 tmux 会话（点「前台」进来）→ 直接按会话名对上
  *   2) 否则拿窗格最近画面和每个 agent 的 capture-pane 预览比对，取最像的
- *   3) 都对不上就退回整台主机（老行为）
+ *   3) 都对不上就没有高亮
  */
-function narrowAgents(agents, tmuxSession, tail) {
+function pickCurrentAgent(agents, tmuxSession, tail) {
   if (tmuxSession) {
-    const hit = agents.filter((agent) => agent.tmuxSession === tmuxSession);
-    return { agents: hit, label: tmuxSession, missed: hit.length === 0 };
+    const hit = agents.find((agent) => agent.tmuxSession === tmuxSession);
+    if (hit) return { id: hit.id, label: hit.label || hit.name };
   }
   if (tail && tail.length) {
     const ranked = agents
@@ -134,10 +142,18 @@ function narrowAgents(agents, tmuxSession, tail) {
       .sort((left, right) => right.score - left.score);
     if (ranked.length && ranked[0].score >= 2) {
       const agent = ranked[0].agent;
-      return { agents: [agent], label: agent.label || agent.name, missed: false };
+      return { id: agent.id, label: agent.label || agent.name };
     }
   }
-  return { agents, label: '', missed: false };
+  /*
+   * 普通连接的窗格跑的是裸 shell，没绑定 tmux 会话，画面对不上任何 agent。
+   * 这时如果这台服务器上只有一个 agent 在跑，那它显然就是眼前这个。
+   */
+  const running = agents.filter((agent) => agent.running);
+  if (running.length === 1) {
+    return { id: running[0].id, label: running[0].label || running[0].name };
+  }
+  return null;
 }
 
 /**
@@ -276,8 +292,17 @@ export default function AgentStatusDialog({ dialog }) {
           throw new Error(`接口返回异常（HTTP ${res.status}）：${text.slice(0, 80)}`);
         }
         if (!res.ok) throw new Error(json.error || '探测失败');
-        const narrowed = narrowAgents(json.agents || [], focusSession, focusTail);
-        json = { ...json, agents: narrowed.agents, focusLabel: narrowed.label, focusMissed: narrowed.missed };
+        /*
+         * 不再把列表收窄到当前窗格那个 agent。
+         * 同一台服务器上跑多个 profile 时，用户想看的是这台机器上的全部 agent；
+         * 当前窗格对应的那个用 focusLabel 标出来即可。
+         */
+        const current = pickCurrentAgent(json.agents || [], focusSession, focusTail);
+        json = {
+          ...json,
+          focusLabel: current ? current.label : '',
+          focusAgentId: current ? current.id : '',
+        };
       }
 
       const { agents, events } = tracker.current.update(
@@ -575,13 +600,19 @@ export default function AgentStatusDialog({ dialog }) {
     const open = expanded === agent.id;
     const cfg = launchCfg[agent.id] || {};
     const isBusy = busy === agent.id;
+    /* 当前窗格正在跑的就是这个 agent（只做高亮，不影响操作） */
+    const isCurrent = Boolean(data && data.focusAgentId && data.focusAgentId === agent.id);
     /*
      * 等待确认的行直接把输入框展开：Clarify 这类提问没有编号选项，
      * 必须打字回答，藏在「发消息」按钮后面太绕。
      */
     const showCompose = agent.running && (open || agent.state === 'blocked');
     return (
-      <li key={agent.id} className={`hermes-row ${agent.state}`}>
+      <li
+        key={agent.id}
+        /* current = 当前窗格正在跑的这个 agent，加个边标让用户一眼看到 */
+        className={`hermes-row ${agent.state}${isCurrent ? ' current' : ''}`}
+      >
         <div className="hermes-head">
           <span className={`hermes-dot ${agent.state}`} aria-hidden="true" title={agent.reason || ''}>
             <Icon name={STATE_ICON[agent.state] || 'info'} />
@@ -819,7 +850,10 @@ export default function AgentStatusDialog({ dialog }) {
 
   return (
     <DialogShell
-      title={`Agent 状态 · ${fleet ? '全部主机' : focusedLabel || (currentHost && currentHost.label) || '未选择主机'}`}
+      /* 标题按「服务器」走：面板列的是这台机器上的全部 agent，不是单个窗格 */
+      title={`Agent 状态 · ${
+        fleet ? '全部主机' : (currentHost && (currentHost.label || currentHost.host)) || '未选择主机'
+      }`}
       width={720}
       resizable
       onClose={close}
@@ -869,7 +903,8 @@ export default function AgentStatusDialog({ dialog }) {
             .join('；')}
         </div>
       ) : null}
-      {!focusedLabel && hosts.length > 1 && (
+      {/* 有多台主机就始终给出切换条：面板是按服务器看 agent，不是按窗格 */}
+      {hosts.length > 1 && (
         <div className="hermes-hosts">
           <span className="hermes-hosts-label">主机</span>
           <button
@@ -895,7 +930,9 @@ export default function AgentStatusDialog({ dialog }) {
       )}
       {focusedLabel ? (
         <div className="hermes-notify-tip">
-          <span>只看当前窗格（{focusedLabel}）：要操作别的 agent，先切到它所在的窗格再按 Ctrl+K。</span>
+          <span>
+            当前窗格是 <b>{focusedLabel}</b>；这台服务器上的 agent 都列在下面，可以直接操作。
+          </span>
         </div>
       ) : null}
       {!error && notifyState !== 'granted' && (
@@ -921,11 +958,7 @@ export default function AgentStatusDialog({ dialog }) {
       )}
       {!error && !agents.length && !loading && (
         <div className="hermes-empty">
-          {focusedLabel
-            ? `当前窗格（${focusedLabel}）没有正在运行的 agent`
-            : fleet
-              ? '这些主机上没有发现正在运行的 agent'
-              : '这台主机上没有发现正在运行的 agent'}
+          {fleet ? '这些主机上没有发现正在运行的 agent' : '这台服务器上没有发现正在运行的 agent'}
         </div>
       )}
 
