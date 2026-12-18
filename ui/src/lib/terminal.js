@@ -195,6 +195,25 @@ export class TerminalSession {
      */
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== 'keydown') return true;
+
+      /*
+       * Ctrl+C：有选中内容就复制，没选中就照常发中断信号（\x03）给远端。
+       *
+       * 这是终端里最符合直觉的做法 —— 用户选中文字后按 Ctrl+C，
+       * 想的是"复制"，不是"中断"；没选中时才是想打断命令。
+       *
+       * Mac 上是 Cmd+C，也一并处理。
+       */
+      const isCopyChord =
+        (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === 'KeyC') ||
+        (event.metaKey && !event.shiftKey && !event.altKey && event.code === 'KeyC');
+      if (isCopyChord && this.term && this.term.hasSelection()) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.copySelection();
+        return false; // 不把 \x03 发给远端
+      }
+
       if (!event.altKey || event.ctrlKey || event.metaKey) return true;
       if (!/^Digit[1-9]$/.test(event.code)) return true;
       const index = Number(event.code.slice(5));
@@ -1898,6 +1917,11 @@ export class TerminalSession {
     }
     writeClipboard(text).then((ok) => {
       this._notify(ok ? '已复制到剪贴板' : '复制失败：剪贴板不可用');
+      /*
+       * 复制后清掉选中状态。
+       * 否则下次按 Ctrl+C 会又复制一遍同样的内容，看起来像"中断没反应"。
+       */
+      if (ok && this.term) this.term.clearSelection();
     });
   }
 
