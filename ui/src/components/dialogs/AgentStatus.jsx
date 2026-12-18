@@ -448,119 +448,6 @@ export default function AgentStatusDialog({ dialog }) {
     }
   };
 
-  const sendMessage = async (agent, steer) => {
-    const body = draft.trim();
-    if (!body) return;
-    setBusy(agent.id);
-    try {
-      await postActionRaw('send', {
-        host: agent.host || (currentHost && currentHost.host) || '',
-        session: agent.tmuxSession,
-        text: body,
-        steer,
-        /*
-         * answer vs task：
-         *   agent 正在等你回答时（blocked），发出去的是「回答」，
-         *   发完不应该把它当成「派了新任务」立刻移出「需要你」，
-         *   要等状态真正跃迁（离开 blocked）才移。
-         *   其余情况是派新任务。
-         */
-        mode: agent.state === 'blocked' ? 'answer' : 'task',
-      });
-      toast(steer ? '已打断并发送' : '已发送（会排队）');
-      setDraft('');
-      setExpanded(null);
-      await load();
-    } catch (err) {
-      toast(`发送失败：${err.message}`);
-    } finally {
-      setBusy('');
-    }
-  };
-
-  /** 一键把保存的提示词发给某个 agent。 */
-  const sendPrompt = async (agent, item) => {
-    if (!agent.tmuxSession) {
-      toast('这个 agent 还没在运行');
-      return;
-    }
-    setBusy(agent.id);
-    try {
-      await postActionRaw('send', {
-        host: agent.host || (currentHost && currentHost.host) || '',
-        session: agent.tmuxSession,
-        text: item.text,
-        // blocked 状态下这条是在「回答」，不是派新任务
-        mode: agent.state === 'blocked' ? 'answer' : 'task',
-      });
-      touchPrompt(item.id);
-      setPrompts(getPrompts());
-      toast(`已发送「${item.label}」`);
-      await load();
-    } catch (err) {
-      toast(`发送失败：${err.message}`);
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const launch = async (agent) => {
-    const cfg = launchCfg[agent.id] || {};
-    setBusy(agent.id);
-    try {
-      await postActionRaw('launch', {
-        host: agent.host || (currentHost && currentHost.host) || '',
-        agent: agent.name,
-        cwd: cfg.cwd || '',
-        permissionMode: cfg.permissionMode || 'default',
-        worktree: Boolean(cfg.worktree),
-      });
-      toast(`已启动 ${agent.label || agent.name}`);
-      setExpanded(null);
-      await load();
-    } catch (err) {
-      toast(`启动失败：${err.message}`);
-    } finally {
-      setBusy('');
-    }
-  };
-
-  /**
-   * 一键重启：agent 退出 / 崩溃后用「原来的工作目录」重新拉起。
-   * 优先用扫描到的工作目录，其次用用户保存的配置，最后留空（用 $HOME）。
-   * 如果进程还在，会把它原来带的额外参数（--model 等）一并重放。
-   */
-  const restart = async (agent) => {
-    const cfg = launchCfg[agent.id] || {};
-    const cwd = agent.cwd || cfg.cwd || '';
-    setBusy(agent.id);
-    try {
-      await postActionRaw('launch', {
-        host: agent.host || (currentHost && currentHost.host) || '',
-        agent: agent.name,
-        cwd,
-        permissionMode: cfg.permissionMode || 'default',
-        worktree: Boolean(cfg.worktree),
-        // 原样重放用户手动加的启动参数，避免重启后行为变化
-        extraArgs: agent.cmdline || '',
-      });
-      const extra = agent.cmdline ? `，带 ${agent.cmdline}` : '';
-      toast(`已重启 ${agent.label || agent.name}${cwd ? `（${cwd}）` : ''}${extra}`);
-      setExpanded(null);
-      await load();
-    } catch (err) {
-      toast(`重启失败：${err.message}`);
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const patchLaunchCfg = (id, patch) => {
-    const next = { ...launchCfg, [id]: { ...(launchCfg[id] || {}), ...patch } };
-    setLaunchCfg(next);
-    saveJson(LAUNCH_KEY, next);
-  };
-
   const agents = (data && data.agents) || [];
   /* 有 focus 时面板只属于当前窗格，标题直接用 agent / 会话名 */
   const focusedLabel = (data && data.focusLabel) || focusSession;
@@ -638,66 +525,17 @@ export default function AgentStatusDialog({ dialog }) {
           {unread.has(agent.id) && <span className="hermes-new">有更新</span>}
           <span className="hermes-actions">
             {agent.running && agent.tmuxSession && (
-              <>
-                <button type="button" className="btn" onClick={() => attach(agent)}>
-                  前台
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setExpanded(open ? null : agent.id)}
-                  title="给这个 agent 追加指令"
-                >
-                  发消息
-                </button>
-                <button type="button" className="btn" onClick={() => stop(agent)} disabled={isBusy}>
-                  停止
-                </button>
-                {/* 静默：收进「已静默」分组，但 agent 继续跑；出事会自动弹回来 */}
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => toggleSnooze(agent)}
-                  title={
-                    snoozed.has(agent.id)
-                      ? '取消静默，移回列表'
-                      : '静默：收进「已静默」分组，但继续跑；遇确认框/报错会自动回到「需要你」'
-                  }
-                >
-                  {snoozed.has(agent.id) ? '取消静默' : '静默'}
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => restart(agent)}
-                  disabled={isBusy}
-                  title={`用相同工作目录重新拉起${agent.cwd ? `：${agent.cwd}` : ''}`}
-                >
-                  重启
-                </button>
-              </>
+              /*
+               * Ctrl+K 只做汇总查看，不做操作。
+               * 要干活请回到终端窗格 —— 那里有 agent 自己的界面。
+               */
+              <button type="button" className="btn" onClick={() => attach(agent)} title="在新窗格里接上这个 agent">
+                前台
+              </button>
             )}
             {!agent.running && (
-              <>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setExpanded(open ? null : agent.id)}
-                  title="配置并启动"
-                >
-                  启动
-                </button>
-                {/* agent 已经退出：一键用原目录重新拉起 */}
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={() => restart(agent)}
-                  disabled={isBusy}
-                  title={`用相同工作目录重新拉起${agent.cwd ? `：${agent.cwd}` : ''}`}
-                >
-                  重启
-                </button>
-              </>
+              /* 未运行就什么都不用做：面板只负责告诉你它没在跑 */
+              <span className="hermes-hint">未运行</span>
             )}
           </span>
         </div>
@@ -719,127 +557,11 @@ export default function AgentStatusDialog({ dialog }) {
           </div>
         ) : null}
 
-        {showCompose ? (
-          <div className="hermes-compose">
-            <textarea
-              value={draft}
-              placeholder={agent.state === 'blocked' ? '回答它的问题，回车发送…' : '给这个 agent 发消息…'}
-              onChange={(e) => setDraft(e.target.value)}
-              rows={2}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  sendMessage(agent, false);
-                }
-              }}
-            />
-            <div className="hermes-compose-actions">
-              <button type="button" className="btn primary" onClick={() => sendMessage(agent, false)} disabled={isBusy || !draft.trim()}>
-                发送
-              </button>
-              <button type="button" className="btn" onClick={() => sendMessage(agent, true)} disabled={isBusy || !draft.trim()} title="先按 Esc 打断当前轮次，再发送">
-                打断并发送
-              </button>
-              {/* 把这段文字存成可复用提示词，下次一键选给任意 agent */}
-              <button
-                type="button"
-                className="btn"
-                onClick={async () => {
-                  const text = draft.trim();
-                  if (!text) {
-                    toast('先输入内容再保存');
-                    return;
-                  }
-                  const label = await prompt({
-                    title: '保存为提示词',
-                    label: '短标题（留空用正文开头）',
-                    placeholder: '例如：检查部署状态',
-                    value: '',
-                    okLabel: '保存',
-                  });
-                  const item = savePrompt(text, label || '');
-                  if (item) {
-                    toast(`已保存提示词：${item.label}`);
-                    setDraft('');
-                  }
-                }}
-                disabled={isBusy || !draft.trim()}
-                title="存为可复用提示词"
-              >
-                存为提示词
-              </button>
-            </div>
-            {/* 已有提示词：点一下直接发，省得重复手打 */}
-            {prompts.length ? (
-              <div className="hermes-prompts">
-                <span className="hermes-prompts-label">提示词</span>
-                {prompts.slice(0, 6).map((item) => (
-                  <span key={item.id} className="hermes-prompt-chip">
-                    <button
-                      type="button"
-                      className="btn hermes-prompt-send"
-                      onClick={() => sendPrompt(agent, item)}
-                      disabled={isBusy}
-                      title={item.text}
-                    >
-                      {item.label}
-                    </button>
-                    <button
-                      type="button"
-                      className="hermes-prompt-del"
-                      onClick={() => {
-                        removePrompt(item.id);
-                        setPrompts(getPrompts());
-                      }}
-                      title="删除这条提示词"
-                      aria-label={`删除提示词 ${item.label}`}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {open && !agent.running ? (
-          <div className="hermes-compose">
-            <label className="hermes-field">
-              <span>工作目录</span>
-              <input
-                type="text"
-                value={cfg.cwd || ''}
-                placeholder="留空 = 默认目录，例如 ~/proj/web"
-                onChange={(e) => patchLaunchCfg(agent.id, { cwd: e.target.value })}
-              />
-            </label>
-            <label className="hermes-field">
-              <span>权限</span>
-              <select
-                value={cfg.permissionMode || 'default'}
-                onChange={(e) => patchLaunchCfg(agent.id, { permissionMode: e.target.value })}
-              >
-                <option value="default">默认（危险命令会问我）</option>
-                <option value="yolo">全放行（--yolo，不再确认）</option>
-                <option value="checkpoints">默认 + 文件检查点（--checkpoints）</option>
-              </select>
-            </label>
-            <label className="hermes-check">
-              <input
-                type="checkbox"
-                checked={Boolean(cfg.worktree)}
-                onChange={(e) => patchLaunchCfg(agent.id, { worktree: e.target.checked })}
-              />
-              <span>在独立 git worktree 里跑（--worktree）</span>
-            </label>
-            <div className="hermes-compose-actions">
-              <button type="button" className="btn primary" onClick={() => launch(agent)} disabled={isBusy}>
-                启动
-              </button>
-            </div>
-          </div>
-        ) : null}
+        {/*
+         * 这里原本有「发消息 / 启动 / 权限配置」等操作区。
+         * 按需求，Ctrl+K 只做汇总查看，不承担操作 ——
+         * 要干活请回到终端窗格，那里有 agent 自己的界面。
+         */}
 
         {agent.preview && !(agent.choices && agent.choices.length) ? (
           <pre className="hermes-preview">{agent.preview}</pre>

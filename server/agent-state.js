@@ -15,6 +15,7 @@
 export const STATE_LABEL = {
   working: '工作中',
   idle: '空闲',
+  done: '已完成',
   blocked: '等待输入',
   errored: '异常',
   offline: '未启动',
@@ -23,6 +24,7 @@ export const STATE_LABEL = {
 export const STATE_ICON = {
   working: 'bolt',
   idle: 'monitor',
+  done: 'check',
   blocked: 'warning',
   errored: 'close',
   offline: 'info',
@@ -102,10 +104,10 @@ function tailIsPrompt(preview) {
 
 /**
  * 单次分类。返回 { state, reason }。
- * @param {{preview:string, cpu:number, running:boolean, changed:boolean}} input
+ * @param {{preview:string, cpu:number, running:boolean, changed:boolean, prevState:string}} input
  */
 export function classify(input) {
-  const { preview = '', cpu = 0, running = true, changed = false } = input || {};
+  const { preview = '', cpu = 0, running = true, changed = false, prevState = '' } = input || {};
   if (!running) return { state: 'offline', reason: '没有 tmux 会话' };
 
   const tail = lastNonEmptyLines(preview, 6).join('\n');
@@ -119,9 +121,22 @@ export function classify(input) {
     return { state: 'blocked', reason: '等待确认' };
   }
 
-  // 3) 画面已经回到输入状态：这一轮干完了。必须排在“有新输出”前面，
-  //    否则从工作中切回提示符的那次轮询会被判成仍在干活，永远等不到“完成”
-  if (tailIsPrompt(preview)) return { state: 'idle', reason: '回到提示符' };
+  /*
+   * 3) 画面已经回到输入状态。
+   *
+   * 这里要区分两种「停在提示符」：
+   *   - 上一轮在 working，现在停了 → 这一轮干完了 = done
+   *   - 上一轮本来就空闲 → 还是 idle
+   * 「完成」和「空闲」必须是两个状态，否则用户看不出"刚干完"和"一直闲着"。
+   *
+   * 注意：长时间命令（比如跑一个 10 分钟的脚本）画面也会像停在提示符，
+   * 所以这个分支只有在上一轮确实是 working 时才判 done，且 CPU 要降下来。
+   */
+  if (tailIsPrompt(preview)) {
+    const wasBusy = prevState === 'working';
+    if (wasBusy && Number(cpu) < 1) return { state: 'done', reason: '这一轮干完了' };
+    return { state: 'idle', reason: '回到提示符' };
+  }
 
   // 4) 工作中：CPU 在跑，或有明确的进行中标记，或画面有变化
   if (Number(cpu) >= 1) return { state: 'working', reason: '进程占用 CPU' };
@@ -192,6 +207,8 @@ export function createTracker() {
           cpu: agent.cpu,
           running: agent.running,
           changed,
+          // 上一轮状态：用来区分「刚干完」和「一直闲着」
+          prevState: prev ? prev.state : '',
         });
 
         const before = prev ? prev.state : null;
@@ -204,7 +221,20 @@ export function createTracker() {
         entries.set(agent.name, entry);
         if (before && before !== state) {
           if (state === 'working') events.push({ name: agent.name, kind: 'started', state, reason });
-          else if (state === 'idle' && before === 'working') {
+          else if (state === 'done' && before === 'working') {
+            /*
+             * 这一轮干完了。done 是独立状态（不是 idle）：
+             * 用户要能区分「刚跑完」和「一直闲着」。
+             * 输出没实质内容时降级为 finished-quiet，不弹通知。
+             */
+            const quiet = isQuietOutput(agent.preview);
+            events.push({
+              name: agent.name,
+              kind: quiet ? 'finished-quiet' : 'finished',
+              state,
+              reason,
+            });
+          } else if (state === 'idle' && before === 'working') {
             /*
              * 安静轮次降级为 finished-quiet：面板照常归档，但不弹通知。
              * 判断依据是这一轮的输出有没有实质内容。

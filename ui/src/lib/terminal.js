@@ -4,7 +4,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { themeOf } from './themes.js';
 import { detectScreen, applyTransition, labelFor, STATE_LABEL } from './agent-detect.js';
-import { getState, updateTab, toast, confirm as confirmDialog } from '../store.js';
+import { getState, updateTab, toast, confirm as confirmDialog, showAgentNotice } from '../store.js';
 
 const MAX_FONT = 40;
 const MIN_FONT = 8;
@@ -135,6 +135,8 @@ export class TerminalSession {
     this.findQuery = '';
 
     this.detectTimer = null;
+    /* done 状态保留 30 秒后自动转 idle 的定时器 */
+    this._doneTimer = null;
     this.fitTimer = null;
     this.ro = null;
 
@@ -925,22 +927,64 @@ export class TerminalSession {
     return getState().activeTabId === this.id;
   }
 
+  /**
+   * 解析 hermes 的 OSC 7501「程序状态协议」。
+   *
+   * 格式（来自 hermes_cli/terminal_notify.py）：
+   *   ESC ] 7501 ; state=<状态> : app=<app> [ : kind=<类型> ] [ : msg=<base64> ] ESC \
+   *
+   * 状态：idle / working / done / blocked / error，另有 state=clear 表示清空。
+   * kind 只在 blocked 时出现：permission / question / auth。
+   *
+   * 这是 agent 自己上报的，比猜终端画面准得多 —— 不再需要 capture-pane。
+   */
   setAgentStatus(payload) {
     const info = {};
     for (const part of String(payload || '').split(':')) {
       const idx = part.indexOf('=');
       if (idx > 0) info[part.slice(0, idx)] = part.slice(idx + 1);
     }
-    const state = info.state || 'working';
-    const kind = info.app || 'agent';
+
+    // state=clear：agent 退出，把自己在终端上留下的记录抹掉
+    if (info.state === 'clear') {
+      this.agentReportAt = 0;
+      if (this.agent && this.agent.source === 'osc') this.applyAgent({ kind: '', state: 'unknown' });
+      return;
+    }
+
+    /*
+     * hermes 用的状态名是 error，我们内部叫 errored。
+     * 其它（idle/working/done/blocked）一致。
+     */
+    const rawState = info.state || 'working';
+    const state = rawState === 'error' ? 'errored' : rawState;
+    /*
+     * 注意：info.app 是 "hermes" 这类程序名，不是 agent 类型。
+     * 以前把它当 kind 用，结果标签显示成 "hermes"。这里按 app 映射成 kind。
+     */
+    const app = info.app || 'hermes';
+    const kind = labelFor(app) ? app : 'hermes';
+    // msg 是 base64，解码后当提示文字
+    let message = '';
+    if (info.msg) {
+      try {
+        const binary = atob(info.msg);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        message = new TextDecoder('utf-8').decode(bytes);
+      } catch {
+        /* base64 坏了就当没有 */
+      }
+    }
     this.agentReportAt = Date.now();
     this.applyAgent({
       kind,
-      label: info.label || labelFor(kind) || kind,
+      label: labelFor(kind) || kind,
       state,
       source: 'osc',
-      message: info.msg || '',
-      evidence: null,
+      message,
+      // blocked 时 hermes 会带 kind（permission/question/auth），用来提示"在等你什么"
+      evidence: info.kind ? { ruleId: `osc7501:${info.kind}`, lines: [] } : null,
     });
   }
 
@@ -1001,8 +1045,53 @@ export class TerminalSession {
       this.agent.evidence && this.agent.evidence.ruleId ? this.agent.evidence.ruleId : ''
     }`;
     if (key !== this.lastAgentKey) {
+      const prevState = this.lastAgentKey ? this.lastAgentKey.split(':')[0] : '';
       this.lastAgentKey = key;
       this.sendAgentStatus();
+      /*
+       * 状态跃迁时在本窗格底部弹一条浮条。
+       * 只有 OSC 7501 上报的跃迁才提示（source === 'osc'）—— 那是 agent
+       * 自己说的，可信；屏幕猜测的跃迁提示多了会烦人。
+       *
+       * working → done：干完了，最值得提示
+       * → blocked：在等你确认
+       * → errored：出错了
+       */
+      if (this.agent.source === 'osc' && prevState !== state) {
+        const name = this.agent.label || this.agent.kind;
+        if (state === 'done' && prevState === 'working') {
+          this._paneNotice('finished', `${name} 干完了`, this.agent.message || '');
+          /*
+           * done 是个「瞬时」状态：用户看到"已完成"之后应该回到空闲。
+           * 保留 done 一会儿（30 秒）再转 idle，否则状态点一闪就没了。
+           */
+          clearTimeout(this._doneTimer);
+          this._doneTimer = setTimeout(() => {
+            if (this.disposed || !this.agent || this.agent.state !== 'done') return;
+            this.applyAgent({ ...this.agent, state: 'idle' });
+          }, 30000);
+        } else if (state === 'blocked') {
+          this._paneNotice('blocked', `${name} 在等你确认`, this.agent.message || '');
+        } else if (state === 'errored') {
+          this._paneNotice('errored', `${name} 出错了`, this.agent.message || '');
+        }
+      }
+    }
+  }
+
+  /** 在当前窗格底部弹一条可关闭的提示浮条。 */
+  _paneNotice(kind, text, detail) {
+    try {
+      if (typeof this.onNotice === 'function') {
+        this.onNotice({ kind, text, detail });
+        return;
+      }
+      // 没有回调就直接写进 store（store 的 notice 是按 paneId 存的）
+      if (typeof this.paneId === 'string' && this.paneId) {
+        showAgentNotice(this.paneId, { kind, text, detail });
+      }
+    } catch {
+      /* 提示失败不影响终端 */
     }
   }
 
@@ -1835,6 +1924,10 @@ export class TerminalSession {
     if (this.detectTimer) {
       clearTimeout(this.detectTimer);
       this.detectTimer = null;
+    }
+    if (this._doneTimer) {
+      clearTimeout(this._doneTimer);
+      this._doneTimer = null;
     }
     this.discardZmodemHold();
     if (this.fitTimer) {

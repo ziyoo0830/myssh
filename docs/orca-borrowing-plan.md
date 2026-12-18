@@ -7,6 +7,7 @@
 > - 本文 = 结论与方案（读这一份就够）
 > - [orca-research.md](./orca-research.md) = Orca 原始调研存档（细节更多，本文未全收）
 > - [t3code-research-zh.md](./t3code-research-zh.md) = T3 Code 原始调研存档（32 页文档）
+> - [hermes-group-chat-research.md](./hermes-group-chat-research.md) = Hermes 群聊机制（多 agent 怎么**协作**，与本文互补）
 > - [agent-management-research.md](./agent-management-research.md) = 早期 herdr2 / Orca / T3 横向对比
 > - 原先的 `borrow-from-orca-t3.md` 已被本文完全吸收并删除
 

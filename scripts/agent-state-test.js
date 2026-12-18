@@ -26,7 +26,7 @@ check('esc to interrupt → 工作中', classify({ preview: '  esc to interrupt'
 check('停在 $ 提示符 → 空闲', classify({ preview: 'y3138@debian13:~$ ' }).state, 'idle');
 check('停在 ❯ 提示符 → 空闲', classify({ preview: '❯' }).state, 'idle');
 check('无新输出且非提示符 → 空闲', classify({ preview: 'some old output', cpu: 0 }).state, 'idle');
-check('状态文案齐全', Object.keys(STATE_LABEL).sort(), ['blocked', 'errored', 'idle', 'offline', 'working']);
+check('状态文案齐全（含 done）', Object.keys(STATE_LABEL).sort(), ['blocked', 'done', 'errored', 'idle', 'offline', 'working']);
 
 
 console.log('[1b] 真实 hermes 画面（2026-12-17 实测）');
