@@ -6,6 +6,7 @@ import StatusBar from './components/StatusBar.jsx';
 import DialogHost from './components/DialogHost.jsx';
 import ContextMenu from './components/ContextMenu.jsx';
 import ToastHost from './components/ToastHost.jsx';
+import FloatTerminal from './components/FloatTerminal.jsx';
 import { useShortcuts } from './lib/shortcuts.js';
 import { startAgentMonitor } from './lib/agent-monitor.js';
 // Loaded last so it can refine every component style below it.
@@ -74,6 +75,7 @@ export default function App() {
         <Workarea />
       </main>
       {s.settings.showStatus && <StatusBar />}
+      {s.floatTerminal && s.floatTerminal.visible && <FloatTerminal />}
       <DialogHost />
       <AgentAttention />
       <ContextMenu />

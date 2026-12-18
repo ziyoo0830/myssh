@@ -14,6 +14,7 @@ import {
   unregisterTerminal,
   useApp,
   updatePane,
+  getQuickCommands,
 } from '../store.js';
 import Icon from './Icon.jsx';
 import { paneOrder } from '../store.js';
@@ -198,6 +199,7 @@ export default function TerminalPane({ tab, pane, active }) {
       }}
       onContextMenu={(event) => {
         event.preventDefault();
+        const quick = getQuickCommands();
         showContextMenu(
           [
             { label: '新建窗格', icon: 'chevronLeft', action: () => splitPane(pane.id, 'row', { empty: true, before: true }) },
@@ -212,7 +214,20 @@ export default function TerminalPane({ tab, pane, active }) {
             { sep: true },
             { label: 'SFTP窗口', icon: 'sftp', action: () => runAction('sftp') },
             { label: '复制', icon: 'copy', action: () => sessionRef.current && sessionRef.current.copySelection() },
+            { label: '复制上下文', icon: 'fileText', action: () => sessionRef.current && sessionRef.current.copyContext() },
             { label: '粘贴', icon: 'paste', action: () => sessionRef.current && sessionRef.current.pasteClipboard() },
+            { sep: true },
+            { label: '添加快速命令…', icon: 'command', action: () => runAction('add-quick-command') },
+            ...(quick.length
+              ? [
+                  { sep: true },
+                  ...quick.map((item) => ({
+                    label: `发送：${item.label || item.cmd}`,
+                    icon: 'go',
+                    action: () => runAction('quick-cmd:' + encodeURIComponent(item.cmd)),
+                  })),
+                ]
+              : []),
             { sep: true },
             { label: '关闭窗格', icon: 'close', action: () => closePane(pane.id) },
           ],
@@ -221,7 +236,22 @@ export default function TerminalPane({ tab, pane, active }) {
         );
       }}
     >
-      <div className="term-host" ref={hostRef} />
+      <div
+        className="term-host"
+        ref={hostRef}
+        onDragOver={(event) => {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          const session = sessionRef.current;
+          const files = event.dataTransfer && event.dataTransfer.files;
+          if (session && files && files.length) {
+            session.handleDroppedFiles(files).catch(() => {});
+          }
+        }}
+      />
       {pane.canRestart && (
         <div className="pane-restart" role="status">
           <Icon name="refresh" />

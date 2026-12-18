@@ -119,6 +119,8 @@ export class TerminalSession {
 
     this.sftpPending = new Map();
     this.sftpSeq = 0;
+    this.portPending = new Map();
+    this.portSeq = 0;
 
     this.build();
   }
@@ -222,6 +224,13 @@ export class TerminalSession {
     term.open(this.hostEl);
     term.parser.registerOscHandler(7501, (data) => {
       this.setAgentStatus(data);
+      return true;
+    });
+
+    // OSC 52：远程程序（如 tmux set-clipboard / vim）把文本推到剪贴板。
+    // 格式：c;p;base64（p 可以是 0/1/2，c 是字符集标识）。
+    term.parser.registerOscHandler(52, (data) => {
+      this.handleOsc52(data);
       return true;
     });
 
@@ -603,6 +612,9 @@ export class TerminalSession {
       case 'sftp':
         this.handleSftp(msg);
         break;
+      case 'port-forward':
+        this.handlePortForward(msg);
+        break;
       case 'shell-open':
         this.focus();
         break;
@@ -837,6 +849,55 @@ export class TerminalSession {
     else pending.reject(new Error(msg.error || 'SFTP 操作失败'));
   }
 
+  /* ------------------------------------------------------------------ */
+  /* 端口转发（P1-1）                                                    */
+  /* ------------------------------------------------------------------ */
+
+  portForwardRequest(op, params = {}) {
+    return new Promise((resolve, reject) => {
+      if (!this.ws || this.ws.readyState !== 1) {
+        reject(new Error('当前标签页未连接'));
+        return;
+      }
+      const id = `pf_${++this.portSeq}_${Date.now().toString(36)}`;
+      const timer = setTimeout(() => {
+        this.portPending.delete(id);
+        reject(new Error('端口转发请求超时'));
+      }, SFTP_TIMEOUT_MS);
+      this.portPending.set(id, { resolve, reject, timer });
+      const sent = this.send({ type: 'port-forward', op, ...params, id });
+      if (!sent) {
+        clearTimeout(timer);
+        this.portPending.delete(id);
+        reject(new Error('当前标签页未连接'));
+      }
+    });
+  }
+
+  handlePortForward(msg) {
+    const pending = this.portPending.get(msg.id);
+    if (!pending) return;
+    this.portPending.delete(msg.id);
+    clearTimeout(pending.timer);
+    if (msg.ok) pending.resolve(msg);
+    else pending.reject(new Error(msg.error || '端口转发操作失败'));
+  }
+
+  /** 扫描远程常见端口。 */
+  async portScan(ports) {
+    return this.portForwardRequest('list', { ports });
+  }
+
+  /** 本地端口 -> 远程目标。 */
+  async portForwardLocal(localPort, remoteHost, remotePort) {
+    return this.portForwardRequest('forward-local', { localPort, remoteHost, remotePort });
+  }
+
+  /** 远程端口 -> 本地目标。 */
+  async portForwardRemote(remotePort, localHost, localPort) {
+    return this.portForwardRequest('forward-remote', { remotePort, localHost, localPort });
+  }
+
   _rejectPending(reason) {
     const message = reason || '连接已关闭';
     for (const pending of this.sftpPending.values()) {
@@ -848,6 +909,15 @@ export class TerminalSession {
       }
     }
     this.sftpPending.clear();
+    for (const pending of this.portPending.values()) {
+      clearTimeout(pending.timer);
+      try {
+        pending.reject(new Error(message));
+      } catch {
+        /* ignore */
+      }
+    }
+    this.portPending.clear();
   }
 
   sftpRealpath(path = '.') {
@@ -1553,6 +1623,22 @@ export class TerminalSession {
     step();
   }
 
+  /**
+   * 快速命令（P1-4）：把一条命令文本作为终端输入发送（带回车）。
+   * 与 runScript 不同：单条命令，立即发送，不逐行。
+   */
+  sendCommand(cmd) {
+    const text = String(cmd || '').trim();
+    if (!text) return false;
+    if (!this.ws || this.ws.readyState !== 1 || this.status !== 'connected') {
+      this._notify('请先连接会话');
+      return false;
+    }
+    this.send({ type: 'input', data: `${text}\r` });
+    this._notify(`已发送：${text.length > 40 ? text.slice(0, 40) + '…' : text}`);
+    return true;
+  }
+
   stopScript() {
     this._scriptRunning = false;
     if (this._scriptTimer) {
@@ -1656,6 +1742,57 @@ export class TerminalSession {
     }
   }
 
+  /**
+   * 复制终端上下文（P1-7）：把屏幕缓冲里最近 N 行非空文本复制到剪贴板，
+   * 便于在 Issue / 聊天里贴当前终端状态。有界输出（最多 ~4KB）。
+   */
+  copyContext(lines = 40) {
+    if (!this.term || this.disposed) return;
+    try {
+      const buffer = this.term.buffer.active;
+      const rows = Math.min(Math.max(1, lines), 200);
+      const out = [];
+      const start = Math.max(0, buffer.length - rows);
+      for (let i = start; i < buffer.length; i += 1) {
+        const line = buffer.getLine(i);
+        if (!line) continue;
+        const text = line.translateToString(true).replace(/\s+$/, '');
+        if (text.trim()) out.push(text);
+      }
+      const text = out.join('\n').slice(0, 4096);
+      if (!text) {
+        this._notify('终端没有可复制的输出');
+        return;
+      }
+      const result = navigator.clipboard && navigator.clipboard.writeText(text);
+      if (result && typeof result.then === 'function') {
+        result.then(() => this._notify(`已复制最近 ${out.length} 行`)).catch(() => {});
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /**
+   * OSC 52 剪贴板（P1-6）：远程 tmux/vim 把内容推到本地剪贴板。
+   * data 形如 "c;p;base64"；只处理 p=0/2（请求剪贴板写）。
+   */
+  handleOsc52(data) {
+    try {
+      const parts = String(data || '').split(';');
+      // parts[0]=字符集, parts[1]=selection(0/1/2), parts[2..]=base64
+      const payload = parts.slice(2).join(';');
+      if (!payload) return;
+      const text = atob(payload);
+      const result = navigator.clipboard && navigator.clipboard.writeText(text);
+      if (result && typeof result.then === 'function') {
+        result.catch(() => {});
+      }
+    } catch {
+      /* ignore malformed OSC 52 */
+    }
+  }
+
   async pasteClipboard() {
     try {
       const text = await navigator.clipboard.readText();
@@ -1747,6 +1884,57 @@ export class TerminalSession {
     }
   }
 
+  /**
+   * 拖放文件（P1-5）：把浏览器 File 对象通过 SFTP 上传到 /tmp，
+   * 然后把远端路径写进终端，便于后续命令使用。
+   * 与剪贴板上传（uploadLocalFileToTmp）不同，这里直接用 File 对象分片读。
+   */
+  async uploadDroppedFile(file) {
+    if (!file) return null;
+    const listing = await this.sftpRequest('list', { path: '/tmp' }).catch(() => null);
+    const taken = new Set(((listing && listing.entries) || []).map((e) => e.name));
+    let target = `/tmp/${file.name}`;
+    let n = 1;
+    while (taken.has(target.slice(5))) target = `/tmp/${n++}-${file.name}`;
+
+    const uploadId = `drop_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    await this.sftpRequest('write-open', { path: target, uploadId });
+    try {
+      let offset = 0;
+      while (offset < file.size) {
+        const buf = await file.slice(offset, offset + CLIP_CHUNK).arrayBuffer();
+        if (!buf || !buf.byteLength) break;
+        await this.sftpRequest('write-chunk', { uploadId, data: base64FromBytes(new Uint8Array(buf)) });
+        offset += buf.byteLength;
+      }
+      await this.sftpRequest('write-close', { uploadId });
+      return target;
+    } catch (err) {
+      await this.sftpRequest('write-close', { uploadId }).catch(() => {});
+      throw err;
+    }
+  }
+
+  /** 拖放文件到终端：上传到 /tmp 并把路径打进输入。 */
+  async handleDroppedFiles(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    const targets = [];
+    for (const file of list) {
+      try {
+        const target = await this.uploadDroppedFile(file);
+        if (target) targets.push(target);
+      } catch (err) {
+        this._notify(`上传 ${file.name} 失败：${(err && err.message) || err}`);
+      }
+    }
+    if (!targets.length) return;
+    this.writeLine(`\x1b[36m[拖放上传] ${targets.join('  ')}\x1b[0m`);
+    // 把路径打进输入缓冲区（不直接回车，让用户自己确认目标命令）
+    const text = targets.map((t) => `'${t}'`).join(' ');
+    if (this.term && !this.disposed) this.term.paste(text);
+  }
+
   /** 大段文字写成服务器 /tmp 下的 txt，只在终端里给出说明和路径 */
   async saveClipboardText(text, lines) {
     const name = `paste-${Date.now().toString(36)}.txt`;
@@ -1802,6 +1990,21 @@ export class TerminalSession {
 
   clear() {
     if (this.term && !this.disposed) this.term.clear();
+  }
+
+  /**
+   * 重置终端（P1-9）：崩溃程序卡在应用模式 / 交替屏 / 高亮等状态时，
+   * 清空滚动缓冲并重置所有终端模式，但不重连、不丢会话。
+   */
+  resetTerminal() {
+    if (this.disposed || !this.term) return;
+    try {
+      this.term.reset();
+      this.term.clear();
+    } catch {
+      /* ignore */
+    }
+    this.writeLine('\x1b[2m[终端已重置]\x1b[0m');
   }
 
   toggleLog() {

@@ -1062,3 +1062,41 @@
     animation: none;
   }
 }
+
+/* ---------- 端口转发对话框（P1-1） ---------- */
+.portforward-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.portforward-tab {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.portforward-tab.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.portforward-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.portforward-body .sheet-table {
+  max-height: 300px;
+  overflow: auto;
+}
+.portforward-body .form-grid {
+  display: grid;
+  gap: 10px;
+}
+.pf-open { color: var(--success); font-weight: 600; }
+.pf-closed { color: var(--muted); }

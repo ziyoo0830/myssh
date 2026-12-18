@@ -13,6 +13,7 @@ import HermesDialog from './dialogs/Hermes.jsx';
 import AgentStatusDialog from './dialogs/AgentStatus.jsx';
 import DockHelpDialog from './dialogs/DockHelp.jsx';
 import NotifyIntroDialog from './dialogs/NotifyIntro.jsx';
+import PortForwardDialog from './dialogs/PortForward.jsx';
 
 /*
  * DialogHost renders the dialog stack held in `state.dialogs`.
@@ -71,6 +72,9 @@ export default function DialogHost() {
         break;
       case 'settings':
         items.push(<SettingsDialog key={dialog.id} dialog={dialog} />);
+        break;
+      case 'port-forward':
+        items.push(<PortForwardDialog key={dialog.id} dialog={dialog} />);
         break;
       default:
         // Unknown / non-dialog types are ignored.

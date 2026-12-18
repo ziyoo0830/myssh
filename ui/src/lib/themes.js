@@ -186,10 +186,115 @@ export const COLOR_SCHEMES = {
 export const FONTS = ['Consolas', 'Cascadia Mono', 'Courier New', 'Lucida Console', 'DejaVu Sans Mono'];
 export const TERM_TYPES = ['xterm-256color', 'xterm', 'vt100', 'screen-256color', 'ansi'];
 
+/* ------------------------------------------------------------------ */
+/* 导入主题（P1-8）：支持 Ghostty / Warp / iTerm2 常见格式，存 localStorage */
+/* ------------------------------------------------------------------ */
+
+const IMPORTED_KEY = 'myssh.importedSchemes';
+
+function loadImported() {
+  try {
+    const raw = localStorage.getItem(IMPORTED_KEY);
+    const data = raw ? JSON.parse(raw) : {};
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveImported(schemes) {
+  try {
+    localStorage.setItem(IMPORTED_KEY, JSON.stringify(schemes));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 内置 + 导入的主题合并（导入的覆盖同名 id）。 */
+export function getAllSchemes() {
+  return { ...COLOR_SCHEMES, ...loadImported() };
+}
+
+function normalizeColor(value) {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) return v;
+  // 命名色或 rgb() 简单兜底：非 # 一律当作无效，避免 xterm 崩溃
+  return '';
+}
+
+function normalizeTheme(raw) {
+  const theme = {};
+  const keys = [
+    'background', 'foreground', 'cursor', 'cursorAccent', 'selectionBackground',
+    'black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+    'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue',
+    'brightMagenta', 'brightCyan', 'brightWhite',
+  ];
+  for (const key of keys) {
+    const val = normalizeColor(raw[key]);
+    if (val) theme[key] = val;
+  }
+  return Object.keys(theme).length ? theme : null;
+}
+
+/**
+ * 解析并导入一个主题文件文本。
+ * 支持：Ghostty（key = value 或 key=value）、Warp 的 theme 文件（JSON 的
+ * colors 对象）、以及简单的 key: value JSON。
+ * 返回 { id, label } 或抛错。
+ */
+export function importThemeFromText(text, fallbackName = 'Imported') {
+  const content = String(text || '').trim();
+  if (!content) throw new Error('主题内容为空');
+  let raw = {};
+  let label = fallbackName;
+
+  // 1) JSON 格式（Warp / 自定义 JSON）
+  if (content.startsWith('{')) {
+    try {
+      const json = JSON.parse(content);
+      if (json && json.colors && typeof json.colors === 'object') {
+        raw = json.colors;
+      } else if (json && typeof json === 'object') {
+        raw = json;
+      }
+      label = (json && (json.name || json.themeName)) || fallbackName;
+    } catch {
+      /* not JSON, try INI */
+    }
+  }
+
+  // 2) INI / key = value（Ghostty 风格）
+  if (!Object.keys(raw).length) {
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      const key = eq > 0 ? trimmed.slice(0, eq).trim() : '';
+      const val = eq > 0 ? trimmed.slice(eq + 1).trim() : '';
+      if (key && val) raw[key] = val;
+    }
+  }
+
+  const theme = normalizeTheme(raw);
+  if (!theme) throw new Error('未能从文件中解析出颜色主题');
+
+  const id = 'imported_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const imported = loadImported();
+  imported[id] = { label, theme };
+  saveImported(imported);
+  return { id, label };
+}
+
+export function importedSchemeIds() {
+  return Object.keys(loadImported());
+}
+
 export function schemeOptions() {
-  return Object.entries(COLOR_SCHEMES).map(([id, s]) => ({ value: id, label: s.label }));
+  return Object.entries(getAllSchemes()).map(([id, s]) => ({ value: id, label: s.label }));
 }
 
 export function themeOf(id) {
-  return (COLOR_SCHEMES[id] || COLOR_SCHEMES.traditional).theme;
+  return (getAllSchemes()[id] || COLOR_SCHEMES.traditional).theme;
 }

@@ -4,6 +4,7 @@ import ssh2 from 'ssh2';
 import { ensureDataDirs, LOG_DIR } from './store.js';
 import { buildAuth, verifyHostKey } from './ssh-auth.js';
 import { createSftpOps } from './sftp-ops.js';
+import { listPorts, forwardLocal, forwardRemote } from './port-forward.js';
 
 const { Client } = ssh2;
 
@@ -264,6 +265,40 @@ export function attachSshSession(ws) {
     }
   }
 
+  /** 端口转发：复用已连接的 SSH client，连接断开自动失效。 */
+  async function handlePortForward(msg) {
+    if (!client) throw new Error('尚未建立 SSH 连接');
+    const op = String(msg.op || '');
+    if (op === 'list') {
+      const ports = await listPorts(client, msg);
+      send({ type: 'port-forward', op, id: msg.id, ok: true, ports });
+      return;
+    }
+    if (op === 'forward-local') {
+      const { stream, localPort } = await forwardLocal(client, msg);
+      send({
+        type: 'port-forward', op, id: msg.id, ok: true,
+        localPort: localPort || 0,
+        remoteHost: msg.remoteHost || '127.0.0.1', remotePort: Number(msg.remotePort) || 80,
+        note: '转发已建立（连接断开后失效）',
+      });
+      stream.on('close', () => send({ type: 'port-forward', op: 'closed', id: msg.id, localPort: localPort || 0 }));
+      return;
+    }
+    if (op === 'forward-remote') {
+      const { remotePort, unlisten } = await forwardRemote(client, msg);
+      send({
+        type: 'port-forward', op, id: msg.id, ok: true,
+        remotePort,
+        localHost: msg.localHost || '127.0.0.1', localPort: Number(msg.localPort) || 22,
+      });
+      // 断开时清理：client close 会自己收掉，这里只记一条便于 UI 更新
+      msg._unlisten = unlisten;
+      return;
+    }
+    throw new Error(`不支持的端口转发操作：${op}`);
+  }
+
   ws.on('message', async (raw) => {
     let msg;
     try {
@@ -291,6 +326,9 @@ export function attachSshSession(ws) {
           break;
         case 'sftp':
           await handleSftp(msg);
+          break;
+        case 'port-forward':
+          await handlePortForward(msg);
           break;
         case 'close':
           teardown('已断开连接');

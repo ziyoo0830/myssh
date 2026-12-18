@@ -78,15 +78,41 @@ Orca：首次连接显示指纹并记住；`StrictHostKeyChecking yes/no` 可选
 
 | # | 功能 |
 |---|---|
-| P1-1 | **端口转发**：扫描远程监听端口 + 一键本地转发 + 持久化 |
-| P1-2 | **拖拽分屏 / 固定边界**：拖标签到窗格边缘拆分，边界位置持久化 |
-| P1-3 | **浮动终端**：全局呼出一个 shell 浮窗，不占窗格 |
-| P1-4 | **快速命令**：保存常用命令，标签/全局作用域，一键发送 |
-| P1-5 | **文件拖放到终端**：拖文件到终端 = 粘贴路径 |
-| P1-6 | **OSC 52 剪贴板**：TUI 复制走 OSC 52 |
-| P1-7 | **复制终端上下文**：右键复制最近 N 行有界输出 |
-| P1-8 | **主题导入**：导入 Ghostty / Warp 主题 |
-| P1-9 | **重置终端**：崩溃程序卡输入模式时重置 |
+| P1-1 | **端口转发**：扫描远程监听端口 + 一键本地转发 + 持久化 | ✅ |
+| P1-2 | **拖拽分屏 / 固定边界**：拖标签到窗格边缘拆分，边界位置持久化 | ✅ |
+| P1-3 | **浮动终端**：全局呼出一个 shell 浮窗，不占窗格 | ✅ |
+| P1-4 | **快速命令**：保存常用命令，标签/全局作用域，一键发送 | ✅ |
+| P1-5 | **文件拖放到终端**：拖文件到终端 = 粘贴路径 | ✅ |
+| P1-6 | **OSC 52 剪贴板**：TUI 复制走 OSC 52 | ✅ |
+| P1-7 | **复制终端上下文**：右键复制最近 N 行有界输出 | ✅ |
+| P1-8 | **主题导入**：导入 Ghostty / Warp 主题 | ✅ |
+| P1-9 | **重置终端**：崩溃程序卡输入模式时重置 | ✅ |
+
+### P1 实现要点
+
+- **P1-1 端口转发**：`server/port-forward.js`（`listPorts` / `forwardLocal` / `forwardRemote`）；
+  `ssh.js` + `pane-manager.js` 各挂 `case 'port-forward'`；`terminal.js` 加 `portScan` /
+  `portForwardLocal` / `portForwardRemote` / `handlePortForward`；UI 在菜单「端口转发…」打开
+  `PortForward.jsx` 对话框（扫描 / 本地→远程 / 远程→本地 三个页签）。
+- **P1-2 拖拽分屏**：`TabBar` 的 tab 设 `draggable`，`Workarea` 的 `#panes` 监听 dragover/drop，
+  按落点四边判定方向，`splitPane` 支持 `options.session` 传入拖拽标签的会话；`#panes` 加
+  `drop-left/right/top/bottom` 高亮。边界拖拽/双击均分/键盘微调已有，且 `setSplitSizes` 持久化。
+- **P1-3 浮动终端**：`store.js` 加 `floatTerminal` 状态 + `toggleFloatTerminal`；`FloatTerminal.jsx`
+  从活动窗格会话克隆配置建独立 `TerminalSession`（无 paneId → create 路径），fixed 置顶可拖动；
+  菜单/快捷键 `Ctrl+Shift+F`。
+- **P1-4 快速命令**：`settings.quickCommands`（localStorage）；`terminal.js` 加 `sendCommand`；
+  右键菜单「添加快速命令…」+ 列出现有命令一键发送；动作前缀 `quick-cmd:`。
+- **P1-5 文件拖放**：`terminal.js` 加 `uploadDroppedFile` / `handleDroppedFiles`（SFTP 上传 /tmp
+  后把路径打进输入）；`TerminalPane` 的 `.term-host` 加 onDrop/onDragOver。
+- **P1-6 OSC52**：`installStreamHandlers` 注册 `registerOscHandler(52, …)` → `handleOsc52` 解码
+  base64 写剪贴板。
+- **P1-7 复制上下文**：`terminal.js` 加 `copyContext(lines=40)` 取屏幕缓冲最近 N 行写剪贴板；
+  右键菜单「复制上下文」。
+- **P1-8 主题导入**：`themes.js` 加 `importThemeFromText`（JSON / Ghostty INI），导入主题存
+  `myssh.importedSchemes`；`getAllSchemes` / `schemeOptions` / `themeOf` 合并导入主题；设置对话框
+  加「导入终端主题（Ghostty / Warp）」按钮。
+- **P1-9 重置终端**：`terminal.js` 加 `resetTerminal()`（term.reset + clear，不重连）；菜单
+  「重置终端」。
 
 ## 四、P2（第三批）
 

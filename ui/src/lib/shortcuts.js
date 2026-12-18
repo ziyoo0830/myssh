@@ -126,6 +126,11 @@ export function handleShortcut(event) {
     runAction('split-right');
     return;
   }
+  if (ctrl && event.shiftKey && event.code === 'KeyF') {
+    event.preventDefault();
+    runAction('float-terminal');
+    return;
+  }
   if (ctrl && event.shiftKey && event.code === 'KeyE') {
     event.preventDefault();
     runAction('split-down');

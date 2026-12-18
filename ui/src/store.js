@@ -25,6 +25,8 @@ function loadSettings() {
     theme: 'system',
     // TUI 皮肤：连接时给本次会话注入 PS1（默认关闭，不改服务器文件）
     tuiPrompt: false,
+    // 快速命令（P1-4）：常用命令列表，右键/菜单一键发送
+    quickCommands: [],
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -127,12 +129,37 @@ let state = {
   commandOpen: false,
   panelWidth: loadSettings().panelWidth || 260,
   sftp: { open: false, path: '.', entries: [], selected: null, status: '未连接', loading: false },
+  /* 浮动终端（P1-3）：应用内置顶小窗格，复用当前活动会话的配置 */
+  floatTerminal: { visible: false, paneId: null },
 };
 
 applyTheme();
 
 export function getState() {
   return state;
+}
+
+/** 浮动终端（P1-3）：开 / 关，visible 时把当前活动窗格会话作为来源。 */
+export function toggleFloatTerminal() {
+  const activeTab = state.tabs.find((t) => t.id === state.activeTabId);
+  const activePane = activeTab
+    ? activeTab.panes.find((p) => p.id === activeTab.activePaneId) || activeTab.panes[0]
+    : null;
+  state = {
+    ...state,
+    floatTerminal: {
+      visible: !state.floatTerminal.visible,
+      paneId: !state.floatTerminal.visible && activePane ? activePane.id : null,
+    },
+  };
+  emit();
+  return state.floatTerminal;
+}
+
+export function closeFloatTerminal() {
+  if (!state.floatTerminal.visible) return;
+  state = { ...state, floatTerminal: { visible: false, paneId: null } };
+  emit();
 }
 
 export function subscribe(fn) {
@@ -239,6 +266,27 @@ export function setSettings(patch) {
   if (Object.prototype.hasOwnProperty.call(patch, 'theme')) applyTheme(next.theme);
   persistSettings();
   emit();
+}
+
+/** 快速命令（P1-4）：读取当前设置里的命令列表。 */
+export function getQuickCommands() {
+  const list = state.settings.quickCommands;
+  return Array.isArray(list) ? list : [];
+}
+
+/** 新增 / 更新一条快速命令（按 cmd 文本去重）。 */
+export function saveQuickCommand(cmd, label) {
+  const text = String(cmd || '').trim();
+  if (!text) return;
+  const list = getQuickCommands().filter((c) => c && c.cmd !== text);
+  list.unshift({ cmd: text, label: String(label || '').trim() || text });
+  setSettings({ quickCommands: list.slice(0, 30) });
+}
+
+export function removeQuickCommand(cmd) {
+  const text = String(cmd || '').trim();
+  const list = getQuickCommands().filter((c) => c && c.cmd !== text);
+  setSettings({ quickCommands: list });
 }
 
 /**
@@ -659,7 +707,8 @@ export function splitPane(paneId, direction, options = {}) {
     return null;
   }
       const index = tab.panes.length + 1;
-      const next = makePane(tab, options.empty ? null : pane.session, {
+      const splitSession = options.session || pane.session;
+      const next = makePane(tab, options.empty ? null : splitSession, {
         name: `${tab.title} · ${index}`,
         pending: Boolean(options.empty),
       });

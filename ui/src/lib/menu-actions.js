@@ -20,9 +20,12 @@ import {
   closeActivePane,
   setTheme,
   toggleMenuCollapsed,
+  toggleFloatTerminal,
+  prompt,
+  saveQuickCommand,
 } from '../store.js';
 import { toggleSftp } from './sftp.js';
-import { COLOR_SCHEMES } from './themes.js';
+import { COLOR_SCHEMES, getAllSchemes, importThemeFromText } from './themes.js';
 
 const FONT_MIN = 8;
 const FONT_MAX = 40;
@@ -78,7 +81,7 @@ function applyFontSize(size) {
 }
 
 function applyScheme(id) {
-  if (!COLOR_SCHEMES[id]) return;
+  if (!getAllSchemes()[id]) return;
   const s = getState();
   const pane = activePaneObj(s);
   const terminal = terminalFor(pane);
@@ -236,6 +239,7 @@ const TERMINAL_ACTIONS = {
   'select-all': (ctx) => callTerminal(ctx, 'selectAll'),
   find: (ctx) => callTerminal(ctx, 'toggleFind', true),
   clear: (ctx) => callTerminal(ctx, 'clear'),
+  'reset-terminal': (ctx) => callTerminal(ctx, 'resetTerminal'),
 
   log: (ctx) => {
     if (callTerminal(ctx, 'toggleLog')) return;
@@ -271,6 +275,23 @@ const TERMINAL_ACTIONS = {
     callTerminal(ctx, 'stopScript');
     toast('已停止脚本');
   },
+
+  'add-quick-command': async (ctx) => {
+    const cmd = await prompt({
+      title: '添加快速命令',
+      label: '命令',
+      placeholder: '例如：git status',
+      value: '',
+      okLabel: '保存',
+    });
+    if (!cmd || !cmd.trim()) return;
+    saveQuickCommand(cmd.trim());
+    toast(`已保存快速命令：${cmd.trim().slice(0, 40)}`);
+  },
+
+  'float-terminal': () => {
+    toggleFloatTerminal();
+  },
 };
 
 /* ------------------------------------------------------------------ */
@@ -297,6 +318,25 @@ const VIEW_ACTIONS = {
   'font-reset': () => applyFontSize(14),
 
   fullscreen: () => toggleFullscreen(),
+
+  'import-theme': () => {
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.accept = '.json,.ini,.conf,.txt,text/plain,application/json';
+    picker.addEventListener('change', async () => {
+      const file = picker.files && picker.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const result = importThemeFromText(text, file.name.replace(/\.[^.]+$/, ''));
+        toast(`已导入主题：${result.label}`);
+        applyScheme(result.id);
+      } catch (err) {
+        toast('主题导入失败：' + (err && err.message ? err.message : err));
+      }
+    });
+    picker.click();
+  },
 };
 
 /** 字号增减的基准：当前窗格自己的字号，没有就用全局设置 */
@@ -320,6 +360,15 @@ const DIALOG_ACTIONS = {
   sftp: () => toggleSftp(),
   'sftp-upload': () => uploadToSftp(),
   'agent-center': () => setSidePanel('agents'),
+
+  'port-forward': () => {
+    const pane = activePane();
+    if (!pane) {
+      toast('请先打开一个会话');
+      return;
+    }
+    openDialog('port-forward', { paneId: pane.id });
+  },
 };
 
 /* ------------------------------------------------------------------ */
@@ -340,7 +389,12 @@ const DOCK_ACTIONS = new Set(['dock-left', 'dock-right', 'dock-top', 'dock-botto
 /** 供测试 / 调试：这个动作串有没有处理器（含动态前缀） */
 export function isKnownAction(action) {
   if (!action) return false;
-  return DOCK_ACTIONS.has(action) || action.startsWith('scheme:') || Boolean(HANDLERS[action]);
+  return (
+    DOCK_ACTIONS.has(action) ||
+    action.startsWith('scheme:') ||
+    action.startsWith('quick-cmd:') ||
+    Boolean(HANDLERS[action])
+  );
 }
 
 /** 供测试：所有注册过的固定动作串 */
@@ -366,6 +420,12 @@ export function runAction(action) {
     applyScheme(action.slice('scheme:'.length));
     return;
   }
+  if (action.startsWith('quick-cmd:')) {
+    const cmd = decodeURIComponent(action.slice('quick-cmd:'.length));
+    if (callTerminal(ctx, 'sendCommand', cmd)) return;
+    toast(ctx.pane ? '终端尚未就绪' : '请先打开一个会话');
+    return;
+  }
 
   const handler = HANDLERS[action];
   if (handler) handler(ctx);
@@ -373,7 +433,7 @@ export function runAction(action) {
 
 function schemeItems(s, pane) {
   const current = (pane && pane.session.colorScheme) || s.settings.scheme;
-  return Object.entries(COLOR_SCHEMES).map(([id, scheme]) => ({
+  return Object.entries(getAllSchemes()).map(([id, scheme]) => ({
     label: scheme.label,
     icon: 'palette',
     checked: id === current,
@@ -416,6 +476,7 @@ export function menuDefinitions(s = getState()) {
         { sep: true },
         { label: '查找…', icon: 'search', shortcut: 'Ctrl+F', action: 'find' },
         { label: '清屏', icon: 'refresh', action: 'clear' },
+        { label: '重置终端', icon: 'sync', action: 'reset-terminal' },
       ],
     },
     {
@@ -430,6 +491,8 @@ export function menuDefinitions(s = getState()) {
       label: '',
       items: [
         { label: 'SFTP 文件传输', icon: 'sftp', shortcut: 'Ctrl+Shift+S', action: 'sftp' },
+        { label: '端口转发…', icon: 'plug', action: 'port-forward' },
+        { label: '浮动终端', icon: 'terminal', shortcut: 'Ctrl+Shift+F', action: 'float-terminal' },
       ],
     },
     {

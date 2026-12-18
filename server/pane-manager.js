@@ -6,6 +6,7 @@ import { ensureDataDirs, LOG_DIR } from './store.js';
 import { buildAuth, verifyHostKey } from './ssh-auth.js';
 import { mapError } from './ssh.js';
 import { createSftpOps } from './sftp-ops.js';
+import { listPorts, forwardLocal, forwardRemote } from './port-forward.js';
 
 const { Client } = ssh2;
 
@@ -599,6 +600,46 @@ async function handleSftp(pane, msg) {
   }
 }
 
+/** 持久窗格的端口转发（与普通会话共用 port-forward.js 实现）。 */
+async function handlePortForward(pane, msg) {
+  if (!pane.client) {
+    pane.send({ type: 'port-forward', op: msg.op, id: msg.id, ok: false, error: '尚未建立 SSH 连接' });
+    return;
+  }
+  const op = String(msg.op || '');
+  const base = { type: 'port-forward', op, id: msg.id };
+  try {
+    if (op === 'list') {
+      const ports = await listPorts(pane.client, msg);
+      pane.send({ ...base, ok: true, ports });
+      return;
+    }
+    if (op === 'forward-local') {
+      const { stream, localPort } = await forwardLocal(pane.client, msg);
+      pane.send({
+        ...base, ok: true,
+        localPort: localPort || 0,
+        remoteHost: msg.remoteHost || '127.0.0.1', remotePort: Number(msg.remotePort) || 80,
+      });
+      stream.on('close', () => pane.send({ ...base, op: 'closed', localPort: localPort || 0 }));
+      return;
+    }
+    if (op === 'forward-remote') {
+      const { remotePort, unlisten } = await forwardRemote(pane.client, msg);
+      pane.send({
+        ...base, ok: true,
+        remotePort,
+        localHost: msg.localHost || '127.0.0.1', localPort: Number(msg.localPort) || 22,
+      });
+      void unlisten;
+      return;
+    }
+    throw new Error(`不支持的端口转发操作：${op}`);
+  } catch (err) {
+    pane.send({ ...base, ok: false, error: mapError(err) });
+  }
+}
+
 export function handlePaneSocket(ws) {
   let pane = null;
 
@@ -657,6 +698,9 @@ export function handlePaneSocket(ws) {
         break;
       case 'sftp':
         if (pane) await handleSftp(pane, msg);
+        break;
+      case 'port-forward':
+        if (pane) await handlePortForward(pane, msg);
         break;
       case 'agent-status':
         if (pane) paneSetAgent(pane.id, msg);

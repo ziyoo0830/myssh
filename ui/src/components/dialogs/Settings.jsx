@@ -1,5 +1,7 @@
 import React from 'react';
 import { closeDialog, setSettings, useApp } from '../../store.js';
+import { importThemeFromText } from '../../lib/themes.js';
+import { runAction } from '../../lib/menu-actions.js';
 import DialogShell from './DialogShell.jsx';
 
 const THEMES = [
@@ -67,6 +69,30 @@ export default function SettingsDialog({ dialog }) {
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="btn settings-import-theme"
+          onClick={() => {
+            const picker = document.createElement('input');
+            picker.type = 'file';
+            picker.accept = '.json,.ini,.conf,.txt,text/plain,application/json';
+            picker.addEventListener('change', async () => {
+              const file = picker.files && picker.files[0];
+              if (!file) return;
+              try {
+                const text = await file.text();
+                const result = importThemeFromText(text, file.name.replace(/\.[^.]+$/, ''));
+                runAction('scheme:' + result.id);
+              } catch (err) {
+                // 导入失败静默提示
+                setSettings({ theme: settings.theme });
+              }
+            });
+            picker.click();
+          }}
+        >
+          导入终端主题（Ghostty / Warp）
+        </button>
       </div>
 
       <div className="settings-group">

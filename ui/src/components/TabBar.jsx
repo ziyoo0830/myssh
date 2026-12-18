@@ -45,6 +45,13 @@ export default function TabBar() {
             }`}
             title={agent ? `${tab.title} · ${STATE_LABEL[agent.state] || agent.state}` : tab.title}
             onClick={() => activateTab(tab.id)}
+            draggable
+            onDragStart={(e) => {
+              if (e.dataTransfer) {
+                e.dataTransfer.setData('myssh/tab', tab.id);
+                e.dataTransfer.effectAllowed = 'copy';
+              }
+            }}
             onMouseDown={(e) => {
               if (e.button === 1) {
                 e.preventDefault();
