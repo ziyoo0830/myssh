@@ -1670,6 +1670,10 @@ html[data-theme='dark'] {
   font-size: 11px;
   color: var(--text-3);
   line-height: 1.6;
+  /* 说明只有一句，强制一行显示 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .agent-table-note.error {
   color: var(--danger);

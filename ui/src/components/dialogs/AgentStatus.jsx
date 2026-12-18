@@ -180,7 +180,8 @@ export default function AgentStatusDialog({ dialog }) {
           </table>
           {sorted.some((r) => r.external) ? (
             <div className="agent-table-note">
-              <code>运行中 (外部)</code> 是别的 SSH 客户端跑的 agent，只能看出在不在跑；忙碌/完成这些状态要靠 MySSH 窗格里的上报。
+              {/* 只显示在不在跑，忙碌/完成要靠窗格上报 */}
+              <code>运行中 (外部)</code> = 别的 SSH 客户端跑的 agent，只能看出在不在跑
             </div>
           ) : null}
           {remoteErr ? <div className="agent-table-note error">远程扫描失败：{remoteErr}</div> : null}
