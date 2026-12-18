@@ -145,6 +145,8 @@ export class TerminalSession {
     this.detectTimer = null;
     /* done 状态保留 30 秒后自动转 idle 的定时器 */
     this._doneTimer = null;
+    /* working → done 的防抖定时器（避免状态抖动） */
+    this._doneSettle = null;
     this.fitTimer = null;
     this.ro = null;
 
@@ -1056,6 +1058,45 @@ export class TerminalSession {
       }
     }
     this.agentReportAt = Date.now();
+    /*
+     * 状态防抖：hermes 在工具调用之间会频繁上报 working ↔ done，
+     * 每次切换都会让右上角图标和整个窗格重渲染，看着在闪。
+     *
+     * 规则：
+     *   - 状态没变：直接忽略（连 applyAgent 都不进）
+     *   - 变成 working：立即生效（干活要马上看到）
+     *   - working → done：等一小会儿确认真的停了，否则不上报
+     *   - 其它状态：立即生效
+     */
+    const prev = this.agent ? this.agent.state : '';
+    /*
+     * 重复上报同一状态：忽略。
+     * 但如果状态是 working，还得顺手取消挂起的 done ——
+     * 否则 working→done(挂起)→working 会让那个 done 定时器到点后
+     * 发现 agent 还是 working 就跳过，看似没问题，
+     * 可万一下次真完成了，残留的定时器会误判。这里主动清掉更安全。
+     */
+    if (prev === state) {
+      if (state === 'working') clearTimeout(this._doneSettle);
+      return;
+    }
+    if (state === 'done' && prev === 'working') {
+      clearTimeout(this._doneSettle);
+      this._doneSettle = setTimeout(() => {
+        if (this.disposed || !this.agent || this.agent.state !== 'working') return;
+        this.applyAgent({
+          kind,
+          label: labelFor(kind) || kind,
+          state: 'done',
+          source: 'osc',
+          message,
+          evidence: info.kind ? { ruleId: `osc7501:${info.kind}`, lines: [] } : null,
+        });
+      }, 1200);
+      return;
+    }
+    // 状态又变回 working 了：取消挂起的 done
+    clearTimeout(this._doneSettle);
     this.applyAgent({
       kind,
       label: labelFor(kind) || kind,
@@ -2047,6 +2088,10 @@ export class TerminalSession {
     if (this._doneTimer) {
       clearTimeout(this._doneTimer);
       this._doneTimer = null;
+    }
+    if (this._doneSettle) {
+      clearTimeout(this._doneSettle);
+      this._doneSettle = null;
     }
     this.discardZmodemHold();
     if (this.fitTimer) {

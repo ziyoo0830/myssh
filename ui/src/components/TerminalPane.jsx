@@ -33,23 +33,6 @@ const AGENT_ICON = {
 };
 
 /** TUI 下右上角用英文单词，和终端/tmux 一致 */
-const STATE_WORD = {
-  working: 'working',
-  idle: 'idle',
-  blocked: 'blocked',
-  done: 'done',
-  error: 'error',
-  unknown: 'unknown',
-};
-
-function formatElapsed(ms) {
-  const total = Math.max(0, Math.floor(Number(ms) / 1000));
-  if (total < 60) return `${total}s`;
-  const minutes = Math.floor(total / 60);
-  if (minutes < 60) return `${minutes}m`;
-  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
-}
-
 import { runAction } from '../lib/menu-actions.js';
 
 /** 桌面版可以开一个本地控制台窗口；浏览器里给出提示。 */
@@ -71,14 +54,11 @@ export default function TerminalPane({ tab, pane, active }) {
   const findOpenRef = useRef(false);
   const [findOpen, setFindOpen] = useState(false);
   const isTui = Boolean(app.settings && app.settings.theme === 'tui');
-  const [now, setNow] = useState(() => Date.now());
-
-  /* TUI 下右上角显示状态时长（idle 8s），每秒刷新 */
-  useEffect(() => {
-    if (!isTui) return undefined;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [isTui]);
+  /*
+   * 以前这里有个每秒 setNow 的定时器，用来刷新右上角的状态时长。
+   * 但它会让整个 TerminalPane 每秒重渲染一次 —— 终端窗格本身很重，
+   * 有 SSH 任务在跑时白烧 CPU。现在状态只用图标表示，不需要秒级刷新，删掉。
+   */
 
   /* 切换皮肤时终端配色跟着变（TUI = 绿字黑底） */
   useEffect(() => {
@@ -269,24 +249,16 @@ export default function TerminalPane({ tab, pane, active }) {
           const state = agentState && agentState !== 'idle' ? agentState : busy ? 'working' : 'idle';
           const who = pane.agent && pane.agent.label ? `${pane.agent.label}：` : '';
           const text = STATE_LABEL[state] || state;
-          /*
-           * TUI：状态文字 + 时长直接写在右上角这行里（不再单独占一行）；
-           * 其它皮肤保持只有图标，省空间。
-           */
-          const since = (pane.agent && pane.agent.since) || pane.connectedAt;
-          const elapsed = isTui && since ? formatElapsed(now - since) : '';
-          const word = STATE_WORD[state] || state;
           return (
             <>
               <span className={`pane-agent ${state}`} title={who + text} aria-label={text}>
                 <Icon name={AGENT_ICON[state] || 'info'} />
               </span>
-              {isTui ? (
-                <span className={`pane-agent-time ${state}`} title={who + text}>
-                  {word}
-                  {elapsed ? ` ${elapsed}` : ''}
-                </span>
-              ) : null}
+              {/*
+               * 不再写 working/done 这类文字：状态一在两个值之间跳，
+               * 文字宽度不同会让整行抖动，看着刺眼。图标本身就能表达状态。
+               * 时长也只在图标上通过 title 提示，不占版面。
+               */}
             </>
           );
         })()}
