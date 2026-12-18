@@ -706,7 +706,18 @@ export function closePane(paneId) {
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
   tab.layout = removeLeaf(tab.layout, paneId);
   if (!tab.panes.length) {
-    closeTab(tab.id);
+    /*
+     * 关掉最后一个窗格时不销毁整个标签页，而是换成一个空窗格（欢迎页）。
+     * 否则标签页会被删掉，界面掉回软件首页，那里的「退出」按钮会直接关掉
+     * 整个程序 —— 用户点「关闭窗格」却把应用关没了。
+     */
+    const fresh = makePane(tab, null, { pending: true });
+    tab.panes = [fresh];
+    tab.layout = makeLeaf(fresh.id);
+    tab.activePaneId = fresh.id;
+    state = { ...state, tabs: state.tabs.map((t) => (t.id === tab.id ? tab : t)) };
+    emit();
+    updateTitle();
     return;
   }
   if (tab.activePaneId === paneId) {
@@ -721,13 +732,23 @@ export function closeActivePane() {
   const pane = activePane();
   const tab = pane ? findTab(pane.tabId) : null;
   if (!tab) return;
-  if (tab.panes.length > 1) closePane(pane.id);
-  else closeTab(tab.id);
+  // 统一走 closePane：最后一个窗格会被换成一个空窗格，不再销毁标签页
+  closePane(pane.id);
 }
 
 export function closeTab(id) {
   const tab = state.tabs.find((t) => t.id === id);
   if (!tab) return;
+  /*
+   * 最后一个标签页不真的删掉，改成清空成一个空窗格。
+   * 否则关完就掉回软件首页，那里右上角的「退出」会把整个程序关掉，
+   * 用户会以为「点关闭 → 程序退出」。
+   */
+  if (state.tabs.length === 1) {
+    const only = tab.panes[0];
+    if (only) closePane(only.id);
+    return;
+  }
   for (const pane of tab.panes) {
     const terminal = getTerminal(pane.id);
     if (terminal && terminal.dispose) terminal.dispose();

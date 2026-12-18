@@ -58,9 +58,16 @@ export default function Welcome({ onPick, onExit }) {
           <button className="btn" onClick={() => openDialog('properties', { session: null })}>
             新建会话…
           </button>
-          <button className="btn" onClick={onExit || quitApp}>
-            退出
-          </button>
+          {/*
+           * 只有软件首页（没有任何标签页时）才显示「退出」。
+           * 窗格里的欢迎页（onPick 存在）不显示 —— 否则用户关掉最后一个窗格后
+           * 看到这个按钮，一点就把整个程序关了。
+           */}
+          {!onPick ? (
+            <button className="btn" onClick={onExit || quitApp}>
+              退出
+            </button>
+          ) : null}
         </div>
         {/* 打开软件就能直接点已保存的会话，不用先去左侧找 */}
         <div className="welcome-sessions">
