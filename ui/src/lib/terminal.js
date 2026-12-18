@@ -12,7 +12,6 @@ import {
   showAgentNotice,
   setLiveAgent,
   clearLiveAgent,
-  showContextMenu,
   hideContextMenu,
 } from '../store.js';
 
@@ -321,11 +320,9 @@ export class TerminalSession {
     });
 
     /*
-     * 右键菜单：复制 / 粘贴。
-     *
-     * 右键时先记住位置，菜单项点下去再执行。
-     * 「粘贴」直接用 smartPaste：剪贴板是文件就上传，是长文本就存成文件，
-     * 这样右键粘贴和大 Ctrl+V 行为一致。
+     * 右键不在这里挂菜单：窗格的右键菜单由 TerminalPane 统一提供
+     * （新建窗格 / 复制窗格 / SFTP / 复制 / 粘贴 / 关闭窗格）。
+     * 这里只做一件事：保住已有选区。
      */
     const host = this.hostEl;
     if (host) {
@@ -343,10 +340,15 @@ export class TerminalSession {
         },
         true
       );
-      host.addEventListener('contextmenu', (event) => {
+      /*
+       * 中键 = 粘贴选中的内容（X11 习惯）。
+       * 有选中就用选区内容，没选中就退回剪贴板。
+       */
+      host.addEventListener('mouseup', (event) => {
+        if (event.button !== 1) return;
         event.preventDefault();
-        event.stopPropagation();
-        this._showTermMenu(event.clientX, event.clientY);
+        if (this.term && this.term.hasSelection()) this.copyAndPaste();
+        else this.smartPaste();
       });
     }
 
@@ -1942,44 +1944,6 @@ export class TerminalSession {
   }
 
 
-  /**
-   * 终端右键：复制 / 粘贴 / 全选。
-   *
-   * 复用应用自己的 ContextMenu（showContextMenu），不另画弹窗 ——
-   * 样式、定位、点外关闭都和主菜单保持一致。
-   */
-  _showTermMenu(x, y) {
-    if (!this.term) return;
-    const hasSel = this.term.hasSelection();
-    showContextMenu(
-      [
-        {
-          label: '复制',
-          icon: 'copy',
-          shortcut: 'Ctrl+C',
-          disabled: !hasSel,
-          action: () => this.copySelection(),
-        },
-        // 粘贴走 smartPaste：和大 Ctrl+V 一致（文件上传 / 长文本落盘）
-        { label: '粘贴', icon: 'paste', shortcut: 'Ctrl+V', action: () => this.smartPaste() },
-        { sep: true },
-        {
-          label: '全选',
-          icon: 'check',
-          action: () => {
-            try {
-              this.term.selectAll();
-            } catch {
-              /* ignore */
-            }
-          },
-        },
-      ],
-      x,
-      y
-    );
-  }
-
   copySelection() {
     const raw = this.term ? this.term.getSelection() : '';
     if (!raw) {
@@ -2013,6 +1977,35 @@ export class TerminalSession {
        */
       if (ok && this.term) this.term.clearSelection();
     });
+  }
+
+  /**
+   * 把当前选中的内容直接粘贴到终端（选择即粘贴）。
+   *
+   * 相当于 X11 的"中键粘贴"：不用先 Ctrl+C 再 Ctrl+V，
+   * 选好文字直接把它打进终端。
+   *
+   * 注意这里是"用选区内容"，不是"用剪贴板内容" ——
+   * 两者可能不同，用户想要的是眼前选中的那段。
+   */
+  copyAndPaste() {
+    const raw = this.term ? this.term.getSelection() : '';
+    if (!raw) {
+      this._notify('没有选中内容');
+      return;
+    }
+    // 和 copySelection 用同一套清理规则，避免把行尾补的空格打进去
+    const text = raw
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+$/, ''))
+      .join('\n')
+      .replace(/\n+$/, '');
+    if (!text) {
+      this._notify('没有可粘贴的内容');
+      return;
+    }
+    if (this.term && !this.disposed) this.term.paste(text);
+    this._notify(`已粘贴选中的 ${text.length} 个字符`);
   }
 
   async pasteClipboard() {

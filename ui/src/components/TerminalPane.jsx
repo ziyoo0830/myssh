@@ -196,6 +196,8 @@ export default function TerminalPane({ tab, pane, active }) {
             { label: '复制', icon: 'copy', action: () => sessionRef.current && sessionRef.current.copySelection() },
             { label: '复制上下文', icon: 'fileText', action: () => sessionRef.current && sessionRef.current.copyContext() },
             { label: '粘贴', icon: 'paste', action: () => sessionRef.current && sessionRef.current.pasteClipboard() },
+            // 把选中的内容直接复制并粘贴（一步完成）
+            { label: '复制粘贴', icon: 'copy', action: () => sessionRef.current && sessionRef.current.copyAndPaste() },
             { sep: true },
             { label: '关闭窗格', icon: 'close', action: () => closePane(pane.id) },
           ],
