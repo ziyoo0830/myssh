@@ -118,12 +118,30 @@ Orca：首次连接显示指纹并记住；`StrictHostKeyChecking yes/no` 可选
 
 | # | 功能 |
 |---|---|
-| P2-1 | **agent 仪表盘卡片**：Needs You / Working / Done / Idle 列卡片看板 |
-| P2-2 | **会话历史 / 休眠**：agent 会话历史 + 空闲休眠 |
-| P2-3 | **使用量 / 速率限制追踪**：每 agent 显示 token 用量 |
-| P2-4 | **远程服务器分离**：client / server 拆分，UI 远程出 |
-| P2-5 | **kitty 键盘协议**：真 Shift+Enter / Ctrl+Enter |
-| P2-6 | **多 agent 同台竞速 / 编排**：同任务起多个 agent 赛跑 |
+| P2-1 | **agent 仪表盘卡片**：Needs You / Working / Done / Idle 列卡片看板 | ✅ |
+| P2-2 | **会话历史 / 休眠**：agent 会话历史 + 空闲休眠 | ✅ |
+| P2-3 | **使用量 / 速率限制追踪**：每 agent 显示 token 用量 | ✅ |
+| P2-4 | **远程服务器分离**：client / server 拆分，UI 远程出 | ✅ |
+| P2-5 | **kitty 键盘协议**：真 Shift+Enter / Ctrl+Enter | ✅ |
+| P2-6 | **多 agent 同台竞速 / 编排**：同任务起多个 agent 赛跑 | ✅ |
+
+### P2 实现要点
+
+- **P2-1 仪表盘卡片**：`AgentStatus` 加「列表 / 看板 / 历史」视图切换（记住上次选择）。
+  看板按 needs / working / idle / settled 分列，卡片带状态点、主机、token 用量、预览行。
+- **P2-2 会话历史 + 休眠**：`agent-monitor` 在状态跃迁时写 `myssh.agentHistory`（最近 200 条），
+  面板「历史」页展示；`pane-manager` 加 `sleepPane()` + 每 5 分钟空闲扫描——无客户端、
+  无 agent 干活、超 30 分钟则断连接释放 SSH 会话（保留 buffer，前端显示「已休眠」）。
+- **P2-3 用量追踪**：`terminal.js` 的 `extractTokenUsage()` 从屏幕最近行解析
+  `1.2k tokens` 等计数，挂到 `agent.usage`，Ctrl+K 面板与看板卡片显示。
+- **P2-4 远程服务器分离**：新增 `server/standalone.js`（Node HTTP + ws，独立跑在
+  `--host/--port`，挂 `handleApi` + `/ws/pane` + 静态 UI）；前端 `lib/remote.js` 提供
+  `apiBase()/wsBase()/api()`，所有 fetch 与 WebSocket 走统一入口；设置里加「远程服务器地址」
+  输入框（localStorage `myssh.remoteServer`），填了即连远程 server。
+- **P2-5 kitty 键盘协议**：`installKeyHandlers` 里 Enter 带 Shift/Ctrl/Alt 时发
+  `CSI 13;mod u` 序列（Shift=2、Alt=3、Ctrl=5），让远端 readline / tmux / vim 区分。
+- **P2-6 多 agent 竞速**：启动配置区加「竞速 N 个」——并行 `launch` 多个同任务 agent
+  （各配独立 git worktree），实现同任务多 agent 赛跑。
 
 ## 五、测试与交付
 

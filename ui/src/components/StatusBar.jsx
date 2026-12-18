@@ -9,6 +9,7 @@ const STATUS_LABEL = {
   connected: '已连接',
   disconnected: '已断开',
   error: '连接失败',
+  sleeping: '已休眠',
 };
 const AUTH_LABEL = {
   password: '密码',

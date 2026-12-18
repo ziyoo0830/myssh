@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { closeDialog, confirm, toast } from '../../store.js';
 import DialogShell from './DialogShell.jsx';
+import { api } from '../../lib/remote.js';
 
 function formatDate(value) {
   if (!value) return '';
@@ -18,7 +19,7 @@ export default function KnownHostsDialog({ dialog }) {
   const load = useCallback(async () => {
     setError('');
     try {
-      const res = await fetch('/api/known-hosts');
+      const res = await fetch(api('/api/known-hosts'));
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setHosts(data && data.hosts ? data.hosts : {});
@@ -42,7 +43,7 @@ export default function KnownHostsDialog({ dialog }) {
     });
     if (!ok) return;
     try {
-      const res = await fetch('/api/known-hosts/' + encodeURIComponent(id), { method: 'DELETE' });
+      const res = await fetch(api('/api/known-hosts/' + encodeURIComponent(id)), { method: 'DELETE' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       toast(`已删除 ${id} 的主机密钥`);
       setHosts((prev) => {

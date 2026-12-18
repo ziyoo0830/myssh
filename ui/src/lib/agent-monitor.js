@@ -13,6 +13,7 @@
  */
 import { createTracker } from './agent-state.js';
 import { findPanesBySession, setAgentSummary, showAgentNotice, toast } from '../store.js';
+import { api } from './remote.js';
 
 const TEXT = {
   finished: (name) => `${name} 干完了，等你派下一个任务`,
@@ -27,6 +28,28 @@ const VERB = {
 };
 
 const KIND_WEIGHT = { blocked: 3, errored: 2, finished: 1 };
+const HISTORY_KEY = 'myssh.agentHistory';
+
+function loadHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const data = raw ? JSON.parse(raw) : [];
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** P2-2 会话历史：记录一次 agent 状态跃迁（最多 200 条）。 */
+function recordHistory(entry) {
+  try {
+    const list = loadHistory();
+    list.unshift(entry);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 200)));
+  } catch {
+    /* ignore */
+  }
+}
 
 function notify(title, body) {
   if (typeof window === 'undefined' || typeof window.Notification !== 'function') return;
@@ -48,7 +71,7 @@ export function startAgentMonitor() {
     let needs = 0;
     let working = 0;
     try {
-      const res = await fetch('/api/agents/fleet');
+      const res = await fetch(api('/api/agents/fleet'));
       if (!res.ok) return;
       const json = await res.json();
       const hosts = (json.hosts || []).filter((item) => item.ok);
@@ -71,6 +94,15 @@ export function startAgentMonitor() {
         for (const event of events) {
           if (event.kind === 'started') continue;
           const agent = agentsIn.find((item) => item.id === event.name) || {};
+          recordHistory({
+            at: Date.now(),
+            kind: event.kind,
+            state: event.state,
+            agent: agent.name || event.name,
+            label: agent.label || agent.name || event.name,
+            host: hostResult.host,
+            hostLabel: hostResult.label || hostResult.host,
+          });
           urgent.push({
             event,
             agent,
@@ -127,4 +159,17 @@ export function startAgentMonitor() {
 
   const timer = setInterval(tick, 6000);
   return () => clearInterval(timer);
+}
+
+/** P2-2：读取 agent 会话历史（最近状态跃迁）。 */
+export function getAgentHistory() {
+  return loadHistory();
+}
+
+export function clearAgentHistory() {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify([]));
+  } catch {
+    /* ignore */
+  }
 }

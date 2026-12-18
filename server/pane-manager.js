@@ -720,3 +720,61 @@ export function handlePaneSocket(ws) {
     if (pane) pane.detach(ws);
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* P2-2 会话休眠：空闲窗格自动释放 SSH 连接，保留 buffer 便于唤醒         */
+/* ------------------------------------------------------------------ */
+
+const SLEEP_IDLE_MS = 30 * 60 * 1000; // 默认 30 分钟无输入且无 agent 活动
+
+/** 只断开连接，不删窗格：buffer / agent / 配置都留着，下次写输入时唤醒。 */
+export function sleepPane(paneId, reason = '空闲休眠') {
+  const pane = panes.get(paneId);
+  if (!pane || pane.status === 'sleeping' || pane.status === 'closed') return false;
+  if (pane.shell) {
+    try {
+      pane.shell.end();
+    } catch {
+      /* ignore */
+    }
+  }
+  if (pane.client) {
+    try {
+      pane.client.end();
+    } catch {
+      /* ignore */
+    }
+  }
+  if (pane.logStream) {
+    try {
+      pane.logStream.end();
+    } catch {
+      /* ignore */
+    }
+  }
+  pane.shell = null;
+  pane.client = null;
+  pane.logStream = null;
+  pane.status = 'sleeping';
+  pane.sleepingAt = Date.now();
+  pane.send({ type: 'status', state: 'sleeping', message: reason });
+  return true;
+}
+
+/** 每 5 分钟扫一次，把「无客户端 + 超时 + 无 agent 活动」的窗格休眠。 */
+function startIdleScanner() {
+  const timer = setInterval(() => {
+    const now = Date.now();
+    for (const pane of panes.values()) {
+      if (pane.status !== 'connected') continue;
+      if (pane.clients.size > 0) continue;
+      // 有 agent 正在干活（working / blocked）就不休眠
+      if (pane.agent && (pane.agent.state === 'working' || pane.agent.state === 'blocked')) continue;
+      if (now - (pane.lastActivity || pane.createdAt) < SLEEP_IDLE_MS) continue;
+      sleepPane(pane.id);
+    }
+  }, 5 * 60 * 1000);
+  if (typeof timer.unref === 'function') timer.unref();
+}
+
+startIdleScanner();

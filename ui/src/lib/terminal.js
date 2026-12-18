@@ -6,6 +6,7 @@ import { themeOf } from './themes.js';
 import { detectScreen, applyTransition, labelFor, STATE_LABEL } from './agent-detect.js';
 import { clearSessionTimers } from './terminal-timers.js';
 import { getState, updateTab, toast, confirm as confirmDialog } from '../store.js';
+import { wsBase } from './remote.js';
 
 const MAX_FONT = 40;
 const MIN_FONT = 8;
@@ -17,6 +18,28 @@ const LARGE_PASTE_CHARS = 3000;
 const LARGE_PASTE_LINES = 40;
 const CLIP_CHUNK = 4 * 1024 * 1024;
 
+/**
+ * P2-3 用量追踪：从终端最近行里解析 token 计数（"1.2k tokens"、"1,234 tokens"、
+ * "· 8.4k tokens"），取最后一次出现的最大值。返回 { tokens, raw } 或 null。
+ */
+function extractTokenUsage(lines) {
+  let tokens = null;
+  let raw = '';
+  for (const line of lines) {
+    const m = line.match(/[·•|]?\s*([\d.,]+)\s*k?\s*tokens?\b/i);
+    if (!m) continue;
+    const num = parseFloat(String(m[1]).replace(/,/g, ''));
+    if (!Number.isFinite(num)) continue;
+    const isK = /k\s*tokens?\b/i.test(line.slice(m.index));
+    const value = isK ? num * 1000 : num;
+    if (tokens === null || value > tokens) {
+      tokens = value;
+      raw = m[0].trim();
+    }
+  }
+  return tokens === null ? null : { tokens: Math.round(tokens), raw };
+}
+
 function base64FromBytes(bytes) {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -26,8 +49,7 @@ function base64FromBytes(bytes) {
 }
 
 function wsUrl() {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/ws/pane`;
+  return `${wsBase()}/ws/pane`;
 }
 
 function escapeHtml(value) {
@@ -171,6 +193,15 @@ export class TerminalSession {
      */
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== 'keydown') return true;
+      // P2-5 kitty 键盘协议：Enter 带修饰键时发 CSI u 序列，让远端程序
+      // 能区分 Shift+Enter / Ctrl+Enter / Alt+Enter（readline、tmux、vim）。
+      if (event.code === 'Enter' && (event.shiftKey || event.ctrlKey || event.altKey) && !event.metaKey) {
+        const mod = event.shiftKey ? 2 : event.altKey ? 3 : 5;
+        if (this.ws && this.ws.readyState === 1) {
+          this.send({ type: 'input', data: `\x1b[13;${mod}u` });
+        }
+        return false;
+      }
       if (!event.altKey || event.ctrlKey || event.metaKey) return true;
       if (!/^Digit[1-9]$/.test(event.code)) return true;
       const index = Number(event.code.slice(5));
@@ -727,6 +758,10 @@ export class TerminalSession {
       this._update({ info: this.info, connectedAt: this.connectedAt });
     } else if (msg.state === 'error') {
       this.setStatus('error');
+    } else if (msg.state === 'sleeping') {
+      this.setStatus('sleeping');
+      this._update({ sleeping: true, sleepingReason: msg.message || '空闲休眠' });
+      this._notify(`会话已休眠（${msg.message || '空闲' }）。输入任意字符自动唤醒。`);
     } else if (msg.state === 'closed' || msg.state === 'disconnected') {
       this.setStatus('disconnected');
     }
@@ -1049,6 +1084,7 @@ export class TerminalSession {
       source: agent.source || 'screen',
       message: agent.message || '',
       evidence: agent.evidence || null,
+      usage: agent.usage || (this.agent && this.agent.usage) || null,
       at: Date.now(),
     };
     this._update({ agent: this.agent, agentViewed: this.agentViewed });
@@ -1071,6 +1107,7 @@ export class TerminalSession {
       label: this.agent.label,
       source: this.agent.source,
       message: this.agent.message,
+      usage: this.agent.usage || null,
       evidence: this.agent.evidence
         ? {
             ruleId: this.agent.evidence.ruleId,
@@ -1122,8 +1159,9 @@ export class TerminalSession {
 
     const viewed = this._isActive();
     this.agentViewed = viewed;
+    const screenLines = this.readBottomLines();
     const res = detectScreen({
-      lines: this.readBottomLines(),
+      lines: screenLines,
       title: this.dynamicTitle || '',
       prevKind: this.agent ? this.agent.kind : '',
       now,
@@ -1135,7 +1173,8 @@ export class TerminalSession {
       return;
     }
     const next = applyTransition(this.agent ? this.agent.state : '', res, { viewed });
-    this.applyAgent({ ...next, source: 'screen' });
+    const usage = extractTokenUsage(screenLines);
+    this.applyAgent({ ...next, source: 'screen', usage });
   }
 
   readBottomLines(count = 60) {

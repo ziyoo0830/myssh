@@ -12,6 +12,8 @@ import {
 import DialogShell from './DialogShell.jsx';
 import Icon from '../Icon.jsx';
 import { createTracker, formatAgo, STATE_ICON, STATE_LABEL } from '../../lib/agent-state.js';
+import { getAgentHistory } from '../../lib/agent-monitor.js';
+import { api } from '../../lib/remote.js';
 
 const KIND_LABEL = {
   hermes: 'Hermes',
@@ -70,6 +72,14 @@ function formatUptime(seconds) {
   return h > 0 ? `${h}h${String(m).padStart(2, '0')}m` : `${m}m`;
 }
 
+function formatTokens(tokens) {
+  const n = Number(tokens);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(Math.round(n));
+}
+
 function notifyAgent(kind, agent) {
   if (typeof window === 'undefined' || typeof window.Notification !== 'function') return;
   if (window.Notification.permission !== 'granted') return;
@@ -85,7 +95,7 @@ function notifyAgent(kind, agent) {
 }
 
 async function postAction(action, payload) {
-  const res = await fetch(`/api/agents/${action}`, {
+  const res = await fetch(api(`/api/agents/${action}`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -192,6 +202,8 @@ export default function AgentStatusDialog({ dialog }) {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState('');
   const [launchCfg, setLaunchCfg] = useState(() => loadJson(LAUNCH_KEY, {}));
+  const [raceCount, setRaceCount] = useState(2);
+  const [view, setView] = useState(() => loadJson('myssh.agentView', 'list'));
   const [notifyState, setNotifyState] = useState(() => {
     if (typeof window === 'undefined' || typeof window.Notification !== 'function') return 'unsupported';
     return window.Notification.permission;
@@ -217,7 +229,7 @@ export default function AgentStatusDialog({ dialog }) {
     try {
       let json;
       if (fleet) {
-        const res = await fetch('/api/agents/fleet');
+        const res = await fetch(api('/api/agents/fleet'));
         const text = await res.text();
         try {
           json = JSON.parse(text);
@@ -249,7 +261,7 @@ export default function AgentStatusDialog({ dialog }) {
         }
         json = { ...json, agents: merged, failures, hostCount: (json.hosts || []).length };
       } else {
-        const res = await fetch(`/api/agents/scan?host=${encodeURIComponent(currentHost.host)}`);
+        const res = await fetch(api(`/api/agents/scan?host=${encodeURIComponent(currentHost.host)}`));
         const text = await res.text();
         try {
           json = JSON.parse(text);
@@ -447,6 +459,33 @@ export default function AgentStatusDialog({ dialog }) {
     }
   };
 
+  /** P2-6 多 agent 竞速：并行启动 N 个同任务 agent，各配独立 worktree。 */
+  const launchRace = async (agent) => {
+    const cfg = launchCfg[agent.id] || {};
+    const count = Math.max(1, Math.min(8, Number(raceCount) || 2));
+    setBusy(agent.id);
+    try {
+      const host = agent.host || (currentHost && currentHost.host) || '';
+      const tasks = Array.from({ length: count }, (_, i) =>
+        postActionRaw('launch', {
+          host,
+          agent: agent.name,
+          cwd: cfg.cwd || '',
+          permissionMode: cfg.permissionMode || 'default',
+          worktree: Boolean(cfg.worktree) || count > 1,
+        })
+      );
+      await Promise.all(tasks);
+      toast(`已并行启动 ${count} 个 ${agent.label || agent.name}`);
+      setExpanded(null);
+      await load();
+    } catch (err) {
+      toast(`启动失败：${err.message}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
   const patchLaunchCfg = (id, patch) => {
     const next = { ...launchCfg, [id]: { ...(launchCfg[id] || {}), ...patch } };
     setLaunchCfg(next);
@@ -511,6 +550,11 @@ export default function AgentStatusDialog({ dialog }) {
           {agent.state === 'working' && <span className="hermes-pulse" aria-hidden="true" />}
           {agent.since ? <span className="hermes-up">{formatAgo(agent.elapsed)}</span> : null}
           {agent.uptimeSeconds ? <span className="hermes-up">· 运行 {formatUptime(agent.uptimeSeconds)}</span> : null}
+          {agent.usage && agent.usage.tokens ? (
+            <span className="hermes-up" title={agent.usage.raw || ''}>
+              · 用量 {formatTokens(agent.usage.tokens)}
+            </span>
+          ) : null}
           {unread.has(agent.id) && <span className="hermes-new">有更新</span>}
           <span className="hermes-actions">
             {agent.running && agent.tmuxSession && (
@@ -620,6 +664,19 @@ export default function AgentStatusDialog({ dialog }) {
               <button type="button" className="btn primary" onClick={() => launch(agent)} disabled={isBusy}>
                 启动
               </button>
+              <label className="hermes-race" title="并行启动多个 agent 同任务竞速（各配独立 worktree）">
+                <span>竞速</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={raceCount}
+                  onChange={(e) => setRaceCount(Math.max(1, Math.min(8, Number(e.target.value) || 1)))}
+                />
+                <button type="button" className="btn" onClick={() => launchRace(agent)} disabled={isBusy}>
+                  起 {raceCount} 个
+                </button>
+              </label>
             </div>
           </div>
         ) : null}
@@ -725,7 +782,81 @@ export default function AgentStatusDialog({ dialog }) {
         </div>
       )}
 
-      {GROUPS.map((group) => {
+      {!error && agents.length ? (
+        <div className="hermes-viewbar" role="tablist" aria-label="视图">
+          {[
+            ['list', '列表'],
+            ['board', '看板'],
+            ['history', '历史'],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={view === id}
+              className={`hermes-viewtab${view === id ? ' active' : ''}`}
+              onClick={() => {
+                setView(id);
+                saveJson('myssh.agentView', id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {view === 'board' && !error && agents.length ? (
+        <div className="hermes-board">
+          {['needs', 'working', 'idle', 'settled'].map((col) => {
+            const colAgents = grouped[col] || [];
+            if (!colAgents.length) return null;
+            const group = GROUPS.find((g) => g.id === col) || { label: col };
+            return (
+              <div key={col} className={`hermes-board-col ${col}`}>
+                <div className="hermes-board-head">
+                  <span>{group.label}</span>
+                  <span className="hermes-board-count">{colAgents.length}</span>
+                </div>
+                <div className="hermes-board-cards">
+                  {colAgents.map((agent) => (
+                    <div key={agent.id} className={`hermes-card ${agent.state}`}>
+                      <div className="hermes-card-top">
+                        <span className={`hermes-dot ${agent.state}`} aria-hidden="true">
+                          <Icon name={STATE_ICON[agent.state] || 'info'} />
+                        </span>
+                        <span className="hermes-card-name">{agent.label || agent.name}</span>
+                        {agent.hostLabel || agent.host ? (
+                          <span className="hermes-card-host" title={agent.host}>
+                            {agent.hostLabel || agent.host}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="hermes-card-meta">
+                        {agent.state === 'working' && <span className="hermes-card-pulse" aria-hidden="true" />}
+                        <span className={`hermes-state ${agent.state}`}>
+                          {STATE_LABEL[agent.state] || agent.state}
+                        </span>
+                        {agent.usage && agent.usage.tokens ? (
+                          <span className="hermes-card-usage">· {formatTokens(agent.usage.tokens)} tokens</span>
+                        ) : null}
+                      </div>
+                      {agent.preview ? (
+                        <div className="hermes-card-preview">
+                          {String(agent.preview).split('\n').filter((l) => l.trim()).pop()}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : view === 'history' ? (
+        <HistoryPanel />
+      ) : (
+        GROUPS.map((group) => {
         const list = grouped[group.id] || [];
         if (!list.length) return null;
         const isCollapsed = collapsed.has(group.id);
@@ -742,7 +873,8 @@ export default function AgentStatusDialog({ dialog }) {
             {!isCollapsed && <ul className="hermes-list">{list.map(renderRow)}</ul>}
           </section>
         );
-      })}
+        })
+      )}
     </DialogShell>
   );
 }
@@ -750,4 +882,36 @@ export default function AgentStatusDialog({ dialog }) {
 /** 统一的动作请求 */
 async function postActionRaw(action, payload) {
   return postAction(action, payload);
+}
+
+/** P2-2 会话历史：最近的状态跃迁记录。 */
+function HistoryPanel() {
+  const [history] = useState(() => getAgentHistory());
+  if (!history.length) {
+    return <div className="hermes-empty">还没有 agent 状态历史（干完 / 等你确认 / 出错时会记录）。</div>;
+  }
+  const labelOf = (kind) =>
+    ({ blocked: '等你确认', errored: '出错', finished: '干完' })[kind] || kind || '变化';
+  return (
+    <div className="hermes-history">
+      <div className="hermes-history-tip">最近 200 次 agent 状态变化（点击「清除」可重置）。</div>
+      <ul className="hermes-history-list">
+        {history.map((item, i) => (
+          <li key={`${item.at}-${i}`} className={`hermes-history-row ${item.state || item.kind || ''}`}>
+            <span className={`hermes-dot ${item.state || ''}`} aria-hidden="true">
+              <Icon name={STATE_ICON[item.state] || 'info'} />
+            </span>
+            <span className="hermes-history-agent">{item.label || item.agent}</span>
+            <span className="hermes-history-kind">{labelOf(item.kind)}</span>
+            {item.hostLabel || item.host ? (
+              <span className="hermes-history-host" title={item.host}>
+                {item.hostLabel || item.host}
+              </span>
+            ) : null}
+            <span className="hermes-history-time">{formatAgo(Date.now() - item.at)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }

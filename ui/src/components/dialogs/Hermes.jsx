@@ -3,6 +3,7 @@ import { activePane, bindPaneSession, closeDialog, splitPane, toast, useApp } fr
 import DialogShell from './DialogShell.jsx';
 import Icon from '../Icon.jsx';
 import { createTracker, formatAgo, STATE_ICON, STATE_LABEL } from '../../lib/agent-state.js';
+import { api } from '../../lib/remote.js';
 
 function formatUptime(seconds) {
   if (!seconds || seconds < 0) return '';
@@ -59,7 +60,7 @@ export default function HermesDialog({ dialog }) {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/hermes?host=${encodeURIComponent(host)}`);
+      const res = await fetch(api(`/api/hermes?host=${encodeURIComponent(host)}`));
       // 接口可能返回非 JSON（例如桌面端后端没起来时的 503 文本），要给出可读的错误
       const text = await res.text();
       let json;

@@ -1,7 +1,8 @@
-import React from 'react';
-import { closeDialog, setSettings, useApp } from '../../store.js';
+import React, { useState } from 'react';
+import { closeDialog, setSettings, toast, useApp } from '../../store.js';
 import { importThemeFromText } from '../../lib/themes.js';
 import { runAction } from '../../lib/menu-actions.js';
+import { getRemoteServer, setRemoteServer } from '../../lib/remote.js';
 import DialogShell from './DialogShell.jsx';
 
 const THEMES = [
@@ -22,6 +23,7 @@ export default function SettingsDialog({ dialog }) {
   const settings = s.settings || {};
   const close = () => closeDialog(dialog.id, true);
   const patch = (value) => setSettings(value);
+  const [remote, setRemote] = useState(() => getRemoteServer());
 
   return (
     <DialogShell
@@ -36,6 +38,33 @@ export default function SettingsDialog({ dialog }) {
         </button>
       }
     >
+      <div className="settings-group">
+        <div className="settings-group-title">服务器</div>
+        <label className="settings-row" htmlFor="setRemote">
+          <span className="settings-label">
+            远程服务器地址
+            <small>填了则 UI 连接这台 MySSH 服务器（client / server 拆分），留空用内置</small>
+          </span>
+          <input
+            id="setRemote"
+            type="text"
+            className="settings-input"
+            placeholder="http://192.168.1.5:8080"
+            value={remote}
+            onChange={(event) => setRemote(event.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="btn settings-import-theme"
+          onClick={() => {
+            setRemoteServer(remote);
+            toast('远程服务器地址已保存，重开连接生效');
+          }}
+        >
+          保存远程地址
+        </button>
+      </div>
       <div className="settings-group">
         <div className="settings-group-title">界面</div>
                 <label className="settings-row" htmlFor="setShowStatus">

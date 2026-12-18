@@ -704,6 +704,20 @@ html[data-theme='dark'] {
   margin-top: 10px;
   width: 100%;
 }
+.settings-input {
+  flex: 0 0 200px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+}
+.settings-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
 
 /* ------------------------------------------------------------------ */
 /* 收起后的左边缘窄条：常驻可见，上面是各功能页图标                      */
@@ -1523,3 +1537,165 @@ html[data-theme='dark'] {
   border-radius: 7px;
 }
 .overlay .dialog .dialog-actions .dlg-win { font-size: 12px; }
+
+/* ---------- Agent 仪表盘看板（P2-1） ---------- */
+.hermes-viewbar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.hermes-viewtab {
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.hermes-viewtab.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.hermes-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.hermes-board-col {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 8px;
+  min-height: 120px;
+}
+.hermes-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.hermes-board-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+.hermes-board-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hermes-card {
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 8px 9px;
+}
+.hermes-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hermes-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 550;
+}
+.hermes-card-host {
+  font-size: 10px;
+  color: var(--muted);
+}
+.hermes-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 10.5px;
+}
+.hermes-card-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #0a84ff;
+  animation: hermes-pulse 1.2s ease-in-out infinite;
+}
+.hermes-card-usage {
+  color: var(--muted);
+}
+.hermes-card-preview {
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  line-height: 1.4;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* ---------- Agent 会话历史（P2-2） ---------- */
+.hermes-history-tip {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.hermes-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 380px;
+  overflow: auto;
+}
+.hermes-history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+}
+.hermes-history-agent {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hermes-history-kind {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.hermes-history-host {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.hermes-history-time {
+  font-size: 10.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.hermes-race {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.hermes-race input {
+  width: 52px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
