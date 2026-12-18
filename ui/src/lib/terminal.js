@@ -147,6 +147,9 @@ export class TerminalSession {
     this._doneTimer = null;
     /* working → done 的防抖定时器（避免状态抖动） */
     this._doneSettle = null;
+    /* 右键菜单的 DOM 节点和它的事件清理函数 */
+    this._termMenu = null;
+    this._termMenuCleanup = null;
     this.fitTimer = null;
     this.ro = null;
 
@@ -317,6 +320,36 @@ export class TerminalSession {
     term.onTitleChange((title) => {
       if (title) this.dynamicTitle = title;
     });
+
+    /*
+     * 右键菜单：复制 / 粘贴。
+     *
+     * 右键时先记住位置，菜单项点下去再执行。
+     * 「粘贴」直接用 smartPaste：剪贴板是文件就上传，是长文本就存成文件，
+     * 这样右键粘贴和大 Ctrl+V 行为一致。
+     */
+    const host = this.hostEl;
+    if (host) {
+      /*
+       * 右键前先按住：浏览器默认会在 mousedown 时清掉当前选区，
+       * 那样"先选中、再右键复制"就永远拿到空内容。
+       * 在 mousedown 阶段拦掉右键的默认行为，选区就能保住。
+       */
+      host.addEventListener(
+        'mousedown',
+        (event) => {
+          if (event.button === 2 && this.term && this.term.hasSelection()) {
+            event.preventDefault();
+          }
+        },
+        true
+      );
+      host.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this._showTermMenu(event.clientX, event.clientY);
+      });
+    }
 
     if (typeof ResizeObserver !== 'undefined') {
       this.ro = new ResizeObserver(() => this.scheduleFit());
@@ -1909,6 +1942,111 @@ export class TerminalSession {
     return id;
   }
 
+  /**
+   * 终端里的右键菜单：复制 / 粘贴 / 全选。
+   *
+   * 用 DOM 手搓而不是 Electron 原生菜单 —— 原生菜单会盖住终端、
+   * 在浏览器版里也用不了。这里自己画一个小浮层，点别处就关。
+   */
+  _showTermMenu(x, y) {
+    this._hideTermMenu();
+    if (typeof document === 'undefined' || !this.term) return;
+
+    const hasSel = this.term.hasSelection();
+    const menu = document.createElement('div');
+    menu.className = 'term-menu';
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+
+    const item = (label, shortcut, action, disabled) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'term-menu-item';
+      if (disabled) row.disabled = true;
+      const text = document.createElement('span');
+      text.textContent = label;
+      row.appendChild(text);
+      if (shortcut) {
+        const key = document.createElement('kbd');
+        key.textContent = shortcut;
+        row.appendChild(key);
+      }
+      row.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this._hideTermMenu();
+        action();
+      });
+      return row;
+    };
+
+    menu.appendChild(item('复制', 'Ctrl+C', () => this.copySelection(), !hasSel));
+    // 粘贴走 smartPaste：和大 Ctrl+V 一致（文件上传 / 长文本落盘）
+    menu.appendChild(item('粘贴', 'Ctrl+V', () => this.smartPaste()));
+    const sep = document.createElement('div');
+    sep.className = 'term-menu-sep';
+    menu.appendChild(sep);
+    menu.appendChild(
+      item('全选', '', () => {
+        try {
+          this.term.selectAll();
+        } catch {
+          /* ignore */
+        }
+      })
+    );
+
+    document.body.appendChild(menu);
+    this._termMenu = menu;
+
+    /*
+     * 贴边修正：菜单可能超出窗口右边/下边，摆进去一点。
+     * 要等元素进 DOM 才有尺寸。
+     */
+    const rect = menu.getBoundingClientRect();
+    const maxX = window.innerWidth - rect.width - 6;
+    const maxY = window.innerHeight - rect.height - 6;
+    if (rect.left > maxX) menu.style.left = `${Math.max(6, maxX)}px`;
+    if (rect.top > maxY) menu.style.top = `${Math.max(6, maxY)}px`;
+
+    /* 点别处 / 按 Esc / 滚动就关掉 */
+    const close = (event) => {
+      if (event && menu.contains(event.target)) return;
+      this._hideTermMenu();
+    };
+    this._termMenuCleanup = () => {
+      document.removeEventListener('mousedown', close, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('blur', close);
+      window.removeEventListener('resize', close);
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this._hideTermMenu();
+      }
+    };
+    // 延后一帧再挂，避免触发菜单的那次 mousedown 立刻把它关掉
+    setTimeout(() => {
+      if (this._termMenu !== menu) return;
+      document.addEventListener('mousedown', close, true);
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('blur', close);
+      window.addEventListener('resize', close);
+    }, 0);
+  }
+
+  _hideTermMenu() {
+    if (this._termMenuCleanup) {
+      this._termMenuCleanup();
+      this._termMenuCleanup = null;
+    }
+    if (this._termMenu && this._termMenu.parentNode) {
+      this._termMenu.parentNode.removeChild(this._termMenu);
+    }
+    this._termMenu = null;
+  }
+
   copySelection() {
     const raw = this.term ? this.term.getSelection() : '';
     if (!raw) {
@@ -2136,6 +2274,8 @@ export class TerminalSession {
       clearTimeout(this._doneSettle);
       this._doneSettle = null;
     }
+    // 右键菜单可能还开着，窗口关掉前清掉
+    this._hideTermMenu();
     this.discardZmodemHold();
     if (this.fitTimer) {
       cancelAnimationFrame(this.fitTimer);
