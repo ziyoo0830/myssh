@@ -1,0 +1,31 @@
+{
+  "sessions": [
+    "Demo Shell (localhost:2222)127.0.0.1:2222",
+    "本机 SSH (Administrator@localhost)127.0.0.1:22"
+  ],
+  "conn": {
+    "paneExists": true,
+    "status": ""
+  },
+  "menu": [
+    "新建窗格",
+    "新建窗格",
+    "新建窗格",
+    "新建窗格",
+    "复制窗格",
+    "复制窗格",
+    "复制窗格",
+    "复制窗格",
+    "SFTP窗口",
+    "复制",
+    "复制上下文",
+    "粘贴",
+    "添加快速命令…",
+    "关闭窗格"
+  ],
+  "final": {
+    "open": true,
+    "text": "SFTP 目录为空或尚未连接 等待会话连接…"
+  },
+  "logs": []
+}

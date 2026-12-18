@@ -156,6 +156,21 @@ async function start() {
   }
 
   registerIpc();
+  /*
+   * app:// 虽然是 secure context，但 Electron 默认不授予剪贴板权限，
+   * 导致 navigator.clipboard.writeText/readText 抛 "Document is not focused"
+   * 或被拒。这里显式放行剪贴板读写（右键「复制」「粘贴」「复制上下文」都依赖它）。
+   */
+  try {
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+      callback(permission === 'clipboard-read' || permission === 'clipboard-sanitized-write');
+    });
+    session.defaultSession.setPermissionCheckHandler((wc, permission) => {
+      return permission === 'clipboard-read' || permission === 'clipboard-sanitized-write';
+    });
+  } catch (err) {
+    log(`clipboard permission hook failed: ${err && err.message ? err.message : err}`);
+  }
   /* sz 下载：直接落到 Windows 的「下载」文件夹，不弹保存对话框 */
   try {
     session.defaultSession.on('will-download', (event, item) => {

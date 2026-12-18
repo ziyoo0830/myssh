@@ -41,6 +41,31 @@ function serveStatic(req, res, pathname) {
     res.end('forbidden');
     return;
   }
+  // 桌面版 index.html 由 Electron 的 protocol.js 现拼，构建产物里没有，
+  // 这里补一份最小的引导页，让浏览器直接访问就能跑起同一份 UI。
+  if (rel === '/index.html') {
+    const html = [
+      '<!doctype html>',
+      '<html lang="zh-CN">',
+      '<head>',
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width,initial-scale=1">',
+      '<title>MySSH</title>',
+      '<link rel="stylesheet" href="/app.css">',
+      '</head>',
+      '<body>',
+      '<div id="root"></div>',
+      '<script type="module" src="/app.js"></script>',
+      '</body>',
+      '</html>',
+    ].join('\n');
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(html);
+    return;
+  }
   import('node:fs').then((fs) => {
     fs.readFile(file, (err, data) => {
       if (err) {
@@ -76,11 +101,6 @@ const server = http.createServer((req, res) => {
       if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: err.message || 'internal error' }));
     });
-    return;
-  }
-  if (pathname === '/api/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, service: 'myssh-standalone', at: Date.now() }));
     return;
   }
   serveStatic(req, res, pathname);

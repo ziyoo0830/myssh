@@ -1,4 +1,4 @@
-import { getState, setState, getTerminal, confirm, prompt, toast, showContextMenu } from '../store.js';
+import { getState, setState, getTerminal, subscribe, confirm, prompt, toast, showContextMenu } from '../store.js';
 
 export function joinPath(base, name) {
   if (!base || base === '/') return `/${name}`;
@@ -35,8 +35,8 @@ function sftpOf(pane) {
   return { ...DEFAULT_SFTP, ...((pane && pane.sftp) || {}) };
 }
 
-function patchSftp(patch) {
-  const pane = activeTab();
+function patchSftp(patch, target) {
+  const pane = target || activeTab();
   if (pane) {
     pane.sftp = { ...sftpOf(pane), ...patch };
     // 让 store 发一次更新通知
@@ -46,14 +46,18 @@ function patchSftp(patch) {
   setState({ sftp: { ...sftpOf(null), ...patch } });
 }
 
-export function openSftp() {
-  const tab = activeTab();
-  if (!tab) {
+/**
+ * 打开 SFTP 面板。
+ * targetPane 是右键点中的那个窗格：不传就作用于当前活动窗格。
+ */
+export function openSftp(targetPane) {
+  const pane = targetPane || activeTab();
+  if (!pane) {
     toast('请先连接一个会话，再使用 SFTP');
     return;
   }
-  patchSftp({ open: true });
-  refreshSftp();
+  patchSftp({ open: true }, pane);
+  refreshSftp(undefined, pane);
 }
 
 export function closeSftp() {
@@ -65,37 +69,55 @@ export function toggleSftp() {
   else openSftp();
 }
 
-export async function refreshSftp(targetPath) {
-  const tab = activeTab();
-  if (!sftpOf(tab).open) return;
-  if (!tab) {
-    patchSftp({ status: '没有活动的会话', entries: [] });
+export async function refreshSftp(targetPath, targetPane) {
+  const pane = targetPane || activeTab();
+  if (!pane || !sftpOf(pane).open) return;
+  if (pane.status !== 'connected') {
+    // 面板已打开但会话还没连上：挂一次监听，连上后自动补刷新，
+    // 否则用户会一直卡在「等待会话连接…」。
+    patchSftp({ status: '等待会话连接…' }, pane);
+    if (!refreshSftp._pending) {
+      refreshSftp._pending = true;
+      const stop = subscribe(() => {
+        const p = activeTab();
+        if (!p || !sftpOf(p).open) {
+          stop();
+          refreshSftp._pending = false;
+          return;
+        }
+        if (p.status === 'connected') {
+          stop();
+          refreshSftp._pending = false;
+          refreshSftp(undefined, p);
+        }
+      });
+    }
     return;
   }
-  if (tab.status !== 'connected') {
-    patchSftp({ status: '等待会话连接…' });
-    return;
-  }
-  const terminal = getTerminal(tab.id);
+  const terminal = getTerminal(pane.id);
   if (!terminal || typeof terminal.sftpRequest !== 'function') {
-    patchSftp({ status: 'SFTP 不可用' });
+    patchSftp({ status: 'SFTP 不可用' }, pane);
     return;
   }
-  patchSftp({ loading: true, status: '正在读取目录…' });
+  patchSftp({ loading: true, status: '正在读取目录…' }, pane);
   try {
-    const path = targetPath || getState().sftp.path || '.';
+    // 路径按窗格存（pane.sftp.path），不是全局 state.sftp
+    const path = targetPath || sftpOf(pane).path || '.';
     const real = await terminal.sftpRequest('realpath', { path });
     const dir = real.path || path;
     const list = await terminal.sftpRequest('list', { path: dir });
-    patchSftp({
-      path: dir,
-      entries: list.entries || [],
-      selected: null,
-      loading: false,
-      status: `${(list.entries || []).length} 项 · ${dir}`,
-    });
+    patchSftp(
+      {
+        path: dir,
+        entries: list.entries || [],
+        selected: null,
+        loading: false,
+        status: `${(list.entries || []).length} 项 · ${dir}`,
+      },
+      pane
+    );
   } catch (err) {
-    patchSftp({ entries: [], loading: false, status: 'SFTP 不可用：' + err.message });
+    patchSftp({ entries: [], loading: false, status: 'SFTP 不可用：' + err.message }, pane);
   }
 }
 
