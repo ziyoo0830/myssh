@@ -4,7 +4,7 @@ export const COLOR_SCHEMES = {
     theme: {
       background: '#000000',
       foreground: '#33ff66',
-      cursor: '#33ff66',
+      cursor: '#ff4444',
       cursorAccent: '#000000',
       selectionBackground: '#115522',
       black: '#000000',
@@ -30,7 +30,7 @@ export const COLOR_SCHEMES = {
     theme: {
       background: '#000000',
       foreground: '#e6e6e6',
-      cursor: '#ffffff',
+      cursor: '#ff4444',
       cursorAccent: '#000000',
       selectionBackground: '#264f78',
       black: '#000000',
@@ -56,7 +56,7 @@ export const COLOR_SCHEMES = {
     theme: {
       background: '#000000',
       foreground: '#33ff33',
-      cursor: '#33ff33',
+      cursor: '#ff4444',
       cursorAccent: '#000000',
       selectionBackground: '#115511',
       black: '#000000',
@@ -82,7 +82,7 @@ export const COLOR_SCHEMES = {
     theme: {
       background: '#002b36',
       foreground: '#93a1a1',
-      cursor: '#93a1a1',
+      cursor: '#ff4444',
       cursorAccent: '#002b36',
       selectionBackground: '#0e4a5c',
       black: '#073642',
@@ -108,7 +108,7 @@ export const COLOR_SCHEMES = {
     theme: {
       background: '#272822',
       foreground: '#f8f8f2',
-      cursor: '#f8f8f0',
+      cursor: '#ff4444',
       cursorAccent: '#272822',
       selectionBackground: '#49483e',
       black: '#272822',
@@ -134,7 +134,7 @@ export const COLOR_SCHEMES = {
     theme: {
       background: '#300a24',
       foreground: '#ffffff',
-      cursor: '#ffffff',
+      cursor: '#ff4444',
       cursorAccent: '#300a24',
       selectionBackground: '#5e2a4d',
       black: '#2e3436',
@@ -160,7 +160,7 @@ export const COLOR_SCHEMES = {
     theme: {
       background: '#ffffff',
       foreground: '#1a1a1a',
-      cursor: '#1a1a1a',
+      cursor: '#ff4444',
       cursorAccent: '#ffffff',
       selectionBackground: '#bcd7f5',
       black: '#000000',
