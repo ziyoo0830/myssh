@@ -53,7 +53,8 @@ export default function AgentStatusDialog({ dialog }) {
         profile: r.name,
         // 外部 agent 只知道在不在跑，判断不了忙碌/空闲
         state: r.running ? 'external' : 'offline',
-        stateLabel: r.running ? '运行中（外部）' : '未启动',
+        // 用半角括号：全角（）在这一列里空隙太大
+        stateLabel: r.running ? '运行中 (外部)' : '未启动',
         host: remoteHost || '',
         username: '',
         external: true,
@@ -179,7 +180,7 @@ export default function AgentStatusDialog({ dialog }) {
           </table>
           {sorted.some((r) => r.external) ? (
             <div className="agent-table-note">
-              「运行中（外部）」是别的 SSH 客户端跑的 agent，只能看出在不在跑；忙碌/完成这些状态要靠 MySSH 窗格里的上报。
+              <code>运行中 (外部)</code> 是别的 SSH 客户端跑的 agent，只能看出在不在跑；忙碌/完成这些状态要靠 MySSH 窗格里的上报。
             </div>
           ) : null}
           {remoteErr ? <div className="agent-table-note error">远程扫描失败：{remoteErr}</div> : null}

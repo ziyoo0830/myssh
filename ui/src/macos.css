@@ -1675,3 +1675,9 @@ html[data-theme='dark'] {
   color: var(--danger);
   background: var(--danger-soft);
 }
+.agent-table-note code {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  background: var(--panel-hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+}

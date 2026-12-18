@@ -99,13 +99,14 @@ check('面板打开', Boolean(state));
 if (state && state.hasTable) {
   check('列出了 agent', state.rows.length > 0, `${state.rows.length} 行`);
 
+  // 标签是「运行中 (外部)」，括号用半角
   const ext = state.rows.filter((r) => /外部/.test(r.state));
   check('有外部运行中的 agent（agent2 在别的客户端跑）', ext.length > 0, JSON.stringify(ext.map((r) => r.name)));
   if (ext.length) {
     check('外部 agent 没有「定位」按钮', ext.every((r) => !r.hasLocate));
-    check('外部 agent 状态文案正确', /运行中/.test(ext[0].state), ext[0].state);
+    check('外部 agent 用半角括号', /运行中 \(外部\)/.test(ext[0].state), ext[0].state);
   }
-  check('有说明文字解释外部 agent', /外部/.test(state.note), state.note.slice(0, 60));
+  check('有说明文字解释外部 agent', /运行中 \(外部\)/.test(state.note), state.note.slice(0, 60));
 } else if (state && state.empty) {
   check('空状态有提示', state.empty.length > 0, state.empty.slice(0, 50));
 }

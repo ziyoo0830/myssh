@@ -119,7 +119,8 @@ print('@@END')
 
   return (rows || []).map((r) => ({
     name: r.name,
-    label: r.name === 'hermes' ? 'hermes（默认）' : r.name,
+    // 半角括号：全角在表格这一列里空隙太大
+    label: r.name === 'hermes' ? 'hermes (默认)' : r.name,
     // 有进程或有活跃会话，都算在跑
     running: Boolean(r.pid) || Number(r.activeSessions) > 0,
     pid: r.pid || null,
