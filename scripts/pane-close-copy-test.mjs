@@ -20,13 +20,24 @@ const check = (n, ok, extra = '') => {
 function removeLeaf(node, paneId) {
   if (!node) return null;
   if (node.type === 'leaf') return node.paneId === paneId ? null : node;
-  const children = node.children.map((c) => removeLeaf(c, paneId)).filter(Boolean);
-  if (!children.length) return null;
-  if (children.length === 1) return children[0];
-  return { ...node, children, sizes: children.map(() => 100 / children.length) };
+  // 保留剩余窗格的相对比例，不抹平成均分
+  const kept = [];
+  const keptSizes = [];
+  node.children.forEach((child, i) => {
+    const next = removeLeaf(child, paneId);
+    if (next) {
+      kept.push(next);
+      keptSizes.push(Number(node.sizes?.[i]) || 0);
+    }
+  });
+  if (!kept.length) return null;
+  if (kept.length === 1) return kept[0];
+  const total = keptSizes.reduce((s, n) => s + n, 0);
+  const sizes = total > 0 ? keptSizes.map((n) => (n / total) * 100) : kept.map(() => 100 / kept.length);
+  return { ...node, children: kept, sizes };
 }
 
-console.log('── 关闭窗格后 sizes 要重新均分 ──');
+console.log('── 关闭窗格后保留相对比例 ──');
 {
   const layout = {
     type: 'split',
@@ -58,11 +69,13 @@ console.log('\n── 三窗格关中间一个 ──');
   const after = removeLeaf(layout, 'B');
   check('剩下两个节点', after.children.length === 2, `${after.children.length}`);
   check('A 和 C 都在', after.children.map((c) => c.paneId).join(',') === 'A,C', after.children.map((c) => c.paneId).join(','));
+  // [50, 25, 25] 删掉 B（25）→ 剩 50 和 25 → 归一化 [66.67, 33.33]
   check(
-    'sizes 重新均分成 [50,50]',
-    JSON.stringify(after.sizes) === JSON.stringify([50, 50]),
+    'sizes 保留相对比例（不是均分）',
+    Math.abs(after.sizes[0] - 66.67) < 0.1 && Math.abs(after.sizes[1] - 33.33) < 0.1,
     JSON.stringify(after.sizes)
   );
+  check('sizes 总和仍是 100', Math.abs(after.sizes.reduce((s, n) => s + n, 0) - 100) < 0.01);
   check('sizes 长度和 children 一致', after.sizes.length === after.children.length, `${after.sizes.length} vs ${after.children.length}`);
 }
 

@@ -129,7 +129,14 @@ function SplitNode({ tab, node, tabActive }) {
               onDoubleClick={onDividerDoubleClick(index - 1)}
             />
           )}
-          <div className="split-cell" style={{ flexGrow: node.sizes[index] || 100 / node.children.length }}>
+          {/*
+           * 用 ?? 而不是 ||：flexGrow 是 0 也算有效值，
+           * 用 || 会把合法的 0 当成"没有"并换成均分，导致尺寸跳变。
+           */}
+          <div
+            className="split-cell"
+            style={{ flexGrow: node.sizes[index] ?? 100 / node.children.length }}
+          >
             {child.type === 'leaf' ? (
               <Leaf tab={tab} node={child} tabActive={tabActive} />
             ) : (

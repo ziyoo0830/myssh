@@ -597,10 +597,33 @@ function replaceLeaf(node, paneId, replacement) {
 function removeLeaf(node, paneId) {
   if (!node) return null;
   if (node.type === 'leaf') return node.paneId === paneId ? null : node;
-  const children = node.children.map((child) => removeLeaf(child, paneId)).filter(Boolean);
-  if (!children.length) return null;
-  if (children.length === 1) return children[0];
-  return { ...node, children, sizes: children.map(() => 100 / children.length) };
+  /*
+   * 逐个处理，记住哪个被删了。
+   * 不能直接 filter 后重算 sizes —— 那样用户拖出来的比例会被抹平成均分，
+   * 关掉一个窗格时旁边的窗格会突然变大变小（看起来像"跳"）。
+   */
+  const kept = [];
+  const keptSizes = [];
+  node.children.forEach((child, i) => {
+    const next = removeLeaf(child, paneId);
+    if (next) {
+      kept.push(next);
+      keptSizes.push(Number(node.sizes?.[i]) || 0);
+    }
+  });
+  if (!kept.length) return null;
+  if (kept.length === 1) return kept[0];
+  /*
+   * 保留剩余窗格之间的相对比例，再归一化到 100。
+   * 例：[70, 15, 15] 删掉第 3 个 → 剩 70 和 15，归一化后 [82.35, 17.65]，
+   * 而不是被抹平成 [50, 50]。
+   */
+  const total = keptSizes.reduce((sum, n) => sum + n, 0);
+  const sizes =
+    total > 0
+      ? keptSizes.map((n) => (n / total) * 100)
+      : kept.map(() => 100 / kept.length);
+  return { ...node, children: kept, sizes };
 }
 
 function findPane(paneId) {
