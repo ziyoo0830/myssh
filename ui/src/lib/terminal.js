@@ -17,6 +17,28 @@ import {
 
 const MAX_FONT = 40;
 const MIN_FONT = 8;
+
+/**
+ * 默认回滚行数，按当前打开的窗格数递减。
+ *
+ * xterm 每行约 2–4 KB，5000 行就是 10–20 MB / 窗格。
+ * 四个窗格全给 5000 行，光回滚缓冲就要吃掉几十 MB ——
+ * 而多窗格场景下每屏通常只翻几屏历史，用不着那么长。
+ */
+function defaultScrollback() {
+  let panes = 1;
+  try {
+    const s = getState();
+    const tab = s.tabs.find((t) => t.id === s.activeTabId);
+    panes = (tab && tab.panes.length) || 1;
+  } catch {
+    /* store 还没准备好 */
+  }
+  if (panes <= 1) return 5000;
+  if (panes === 2) return 3000;
+  if (panes === 3) return 2000;
+  return 1500;
+}
 const OSC_AUTHORITY_MS = 30000;
 const SFTP_TIMEOUT_MS = 30000;
 
@@ -182,7 +204,17 @@ export class TerminalSession {
       // 统一用 JetBrains Mono，缺字体时回退到等宽字体
       fontFamily: '"JetBrains Mono", "Cascadia Mono", Consolas, "Courier New", monospace',
       fontSize: Number(session.fontSize) || 14,
-      scrollback: Number(session.scrollback) || 5000,
+      /*
+       * 回滚行数。
+       *
+       * xterm 每行约占 2–4 KB（字符 + 属性 + 换行索引），
+       * 5000 行 ≈ 10–20 MB / 窗格。开四个窗格就是 40–80 MB，
+       * 这是渲染进程内存的大头之一。
+       *
+       * 策略：用户显式设了就照用；没设时按窗格数递减 ——
+       * 单窗格给足（回看历史舒服），多窗格时压缩（省内存）。
+       */
+      scrollback: Number(session.scrollback) || defaultScrollback(),
       // TUI 皮肤下用绿字黑底，其它皮肤用会话自己的配色（默认 Traditional）
       theme: themeOf(this.schemeName()),
       allowProposedApi: true,
@@ -1591,6 +1623,12 @@ export class TerminalSession {
                 this._notify('ZMODEM 接收失败：浏览器端 ZMODEM 不可用');
               }
               /*
+               * 文件已经交给浏览器保存，立刻松开引用。
+               * 一个 500MB 的文件在这里会占满 500MB 内存，直到 GC 才发现没人用；
+               * 主动置空能让它早点被回收。
+               */
+              chunks.length = 0;
+              /*
                * 文件已经存到磁盘了，进度条要立刻收起来。
                *
                * 不能只等 session_end：save_to_disk 之后远端不一定再发结束信号，
@@ -1683,7 +1721,15 @@ export class TerminalSession {
       let currentName = list[0].name;
       let completed = 0;
       const tick = setInterval(() => {
-        if (!this.zmodem || !this.zmodem.active) return;
+        /*
+         * 传输已经结束就停掉定时器，不能只是 return ——
+         * 那样这个 interval 会一直空转（每 150ms 醒一次），
+         * 多个窗格积累下来就是持续的 CPU 和内存开销。
+         */
+        if (!this.zmodem || !this.zmodem.active) {
+          clearInterval(tick);
+          return;
+        }
         const offset = currentXfer && typeof currentXfer.get_offset === 'function' ? currentXfer.get_offset() : 0;
         this.updateZmodemProgress(currentName, completed + offset, total, true);
       }, 150);
