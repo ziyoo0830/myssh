@@ -451,8 +451,10 @@ function writeStartCmd() {
   const safe = [
     '@echo off',
     'setlocal enabledelayedexpansion',
-    'title MySSH (no GPU)',
+    'title MySSH (no GPU / low memory)',
     'set "ELECTRON_RUN_AS_NODE="',
+    'REM 关 GPU 加速：省约 79 MB 内存（391 -> 312 MB），代价是重绘走 CPU',
+    'set "MYSSH_NO_GPU=1"',
     'cd /d "%~dp0"',
     'start "" "%~dp0MySSH.exe" --disable-gpu --disable-gpu-compositing --disable-software-rasterizer %*',
     'set /a TRIES=0',
@@ -470,6 +472,23 @@ function writeStartCmd() {
     '',
   ].join('\r\n');
   fs.writeFileSync(path.join(OUT, 'start-nogpu.cmd'), safe, 'utf8');
+
+  /*
+   * 低内存模式：关 GPU + 退回 DOM 渲染。
+   * 比 start-nogpu 更省内存，但也更"朴素"，适合内存紧张的机器。
+   */
+  const lowMem = [
+    '@echo off',
+    'setlocal',
+    'title MySSH (low memory)',
+    'set "ELECTRON_RUN_AS_NODE="',
+    'set "MYSSH_NO_GPU=1"',
+    'set "MYSSH_NO_CANVAS=1"',
+    'cd /d "%~dp0"',
+    'start "" "%~dp0MySSH.exe" %*',
+    '',
+  ].join('\r\n');
+  fs.writeFileSync(path.join(OUT, 'start-low-memory.cmd'), lowMem, 'utf8');
 }
 
 function writeLinuxLauncher() {

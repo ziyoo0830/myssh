@@ -303,14 +303,25 @@ export class TerminalSession {
      * 必须在 term.open() 之后加载（open 会创建 DOM 结构），
      * 失败时静默回退到 DOM 渲染器 —— 某些环境拿不到 canvas context。
      */
-    try {
-      this.canvasAddon = new CanvasAddon();
-      term.loadAddon(this.canvasAddon);
-    } catch (err) {
-      // 加载失败不影响终端可用性，只是继续用 DOM 渲染
+    /*
+     * 单进程模式下 canvas 会崩（它需要独立的 GPU 进程），
+     * 那种情况强制退回 DOM 渲染器。
+     */
+    const noCanvas = Boolean(
+      typeof window !== 'undefined' && window.__mysshFlags && window.__mysshFlags.noCanvas
+    );
+    if (noCanvas) {
       this.canvasAddon = null;
-      if (typeof console !== 'undefined') {
-        console.warn('[myssh] canvas 渲染器不可用，回退到 DOM：', err && err.message);
+    } else {
+      try {
+        this.canvasAddon = new CanvasAddon();
+        term.loadAddon(this.canvasAddon);
+      } catch (err) {
+        // 加载失败不影响终端可用性，只是继续用 DOM 渲染
+        this.canvasAddon = null;
+        if (typeof console !== 'undefined') {
+          console.warn('[myssh] canvas 渲染器不可用，回退到 DOM：', err && err.message);
+        }
       }
     }
 

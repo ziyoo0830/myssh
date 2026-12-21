@@ -397,6 +397,21 @@
       ipcRenderer.invoke('myssh:read-file-chunk', filePath, offset, length),
   };
 
+  /*
+   * 渲染层可读的运行标志。
+   *
+   * noCanvas：单进程模式下 canvas 渲染会崩（它需要独立 GPU 进程），
+   *           所以那种情况下强制退回 DOM 渲染器。
+   */
+  try {
+    const argv = process.argv || [];
+    window.__mysshFlags = {
+      noCanvas: argv.includes('myssh-no-canvas') || argv.includes('--myssh-no-canvas'),
+    };
+  } catch {
+    window.__mysshFlags = { noCanvas: false };
+  }
+
   // Drop the ambient Node.js `require` the page could otherwise reach; the UI
   // does not need it and leaving it exposed widens the attack surface.
   try {

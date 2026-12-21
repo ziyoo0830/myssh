@@ -134,6 +134,61 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
+  /*
+   * 内存相关的 Chromium 开关。必须在 whenReady 之前设置。
+   *
+   * 两个都做成环境变量控制，默认关闭 —— 因为都有性能代价，
+   * 让用户按自己机器的情况决定：
+   *
+   *   MYSSH_NO_GPU=1     关掉 GPU 加速，省掉 GPU 进程（约 80-100 MB），
+   *                      代价是滚动和重绘走 CPU，低配机上可能变卡。
+   *
+   *   MYSSH_SINGLE_PROCESS=1
+   *                      把渲染进程和主进程合并，省掉一个 renderer 进程，
+   *                      代价是稳定性下降：页面崩了会连带整个应用退出。
+   */
+  const noGpu = process.env.MYSSH_NO_GPU === '1';
+  const singleProcess = process.env.MYSSH_SINGLE_PROCESS === '1';
+
+  if (noGpu) {
+    /*
+     * 关 GPU 加速的完整做法是三个开关一起用：
+     *   disable-gpu          不再创建 GPU 进程
+     *   disable-gpu-compositing  合成也交给 CPU
+     *   disable-software-rasterizer 关掉 SwiftShader 兜底（否则会另起进程）
+     */
+    app.disableHardwareAcceleration();
+    app.commandLine.appendSwitch('disable-gpu');
+    app.commandLine.appendSwitch('disable-gpu-compositing');
+    app.commandLine.appendSwitch('disable-software-rasterizer');
+    /*
+     * 没有 GPU 进程后 canvas 渲染也没意义（画到位图还得 CPU 合成），
+     * 直接退回 DOM 渲染器，省下 canvas 的位图内存。
+     */
+    app.commandLine.appendSwitch('myssh-no-canvas');
+    log('GPU 加速已关闭（MYSSH_NO_GPU=1）');
+  }
+
+  /*
+   * 尝试过 --single-process 合并渲染进程，实测直接崩溃：
+   *   Failed to create GLES3 context / kFatalFailure
+   * 即使关掉 canvas 也一样 —— 现代 Chromium 的单进程模式基本不可用。
+   * 所以这里不再提供该选项，避免用户踩坑。
+   */
+  if (singleProcess) {
+    log('注意：MYSSH_SINGLE_PROCESS 已失效（Electron 单进程模式会崩溃），已忽略');
+  }
+
+  /*
+   * MYSSH_NO_CANVAS=1：退回 DOM 渲染器。
+   * canvas 渲染依赖独立的 GPU 进程，和 single-process 冲突，
+   * 留着这个开关方便排查和降级。
+   */
+  if (process.env.MYSSH_NO_CANVAS === '1') {
+    app.commandLine.appendSwitch('myssh-no-canvas');
+    log('canvas 渲染器已关闭（MYSSH_NO_CANVAS=1）');
+  }
+
   app.on('second-instance', () => {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
