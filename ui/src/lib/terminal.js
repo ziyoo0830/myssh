@@ -105,6 +105,9 @@ export class TerminalSession {
     this.sentry = null;
     this.zsession = null;
     this.zmodemActive = false;
+    /* ZMODEM 超时看门狗 + 最后一次收到数据的时刻 */
+    this._zmodemWatchdog = null;
+    this._zmodemLastActivity = 0;
     this.zmodem = initial.zmodem || null;
     this.Zmodem = null;
     /*
@@ -1506,11 +1509,35 @@ export class TerminalSession {
       if (this.zsession !== zsession) return;
       this.zsession = null;
       this.zmodemActive = false;
+      if (this._zmodemWatchdog) {
+        clearInterval(this._zmodemWatchdog);
+        this._zmodemWatchdog = null;
+      }
       this._zmodemQuietUntil = Date.now() + 1500;
       this.setZmodem(false);
       this.focus();
       this._notify('ZMODEM 传输结束');
     };
+
+    /*
+     * 超时兜底：ZMODEM 卡住时（远端崩了、网络断了）也要能自己收尾，
+     * 否则进度条会永远挂在界面上，用户只能手动点取消。
+     * 下载按「5 分钟无任何进展」算卡住；上传按 10 分钟。
+     */
+    const idleLimit = isUpload ? 10 * 60 * 1000 : 5 * 60 * 1000;
+    this._zmodemLastActivity = Date.now();
+    const watchdog = setInterval(() => {
+      if (this.zsession !== zsession) {
+        clearInterval(watchdog);
+        return;
+      }
+      if (Date.now() - (this._zmodemLastActivity || 0) < idleLimit) return;
+      clearInterval(watchdog);
+      this._notify('ZMODEM 超时，已停止传输');
+      this.cancelZmodem();
+    }, 5000);
+    this._zmodemWatchdog = watchdog;
+
     try {
       zsession.on('session_end', done);
     } catch {
@@ -1549,6 +1576,7 @@ export class TerminalSession {
                 const chunk = data instanceof Uint8Array ? data : Uint8Array.from(data || []);
                 chunks.push(chunk);
                 received += chunk.length;
+                this._zmodemLastActivity = Date.now();
                 this.updateZmodemProgress(details.name, received, total, false);
               },
             })
@@ -1562,10 +1590,34 @@ export class TerminalSession {
               } else {
                 this._notify('ZMODEM 接收失败：浏览器端 ZMODEM 不可用');
               }
+              /*
+               * 文件已经存到磁盘了，进度条要立刻收起来。
+               *
+               * 不能只等 session_end：save_to_disk 之后远端不一定再发结束信号，
+               * 有些实现会直接回到提示符，于是进度条一直挂着不消失。
+               * 这里主动收尾，并清掉 zsession 让后续的 session_end 变成空操作。
+               */
+              if (this.zsession === zsession) {
+                this.zsession = null;
+                this.zmodemActive = false;
+                if (this._zmodemWatchdog) {
+                  clearInterval(this._zmodemWatchdog);
+                  this._zmodemWatchdog = null;
+                }
+                this._zmodemQuietUntil = Date.now() + 1500;
+                this.setZmodem(false);
+                this.focus();
+              }
             })
             .catch((err) => {
               if (this.disposed) return;
               this._notify('ZMODEM 接收失败：' + err);
+              // 失败了也别把进度条留在屏幕上
+              if (this.zsession === zsession) {
+                this.zsession = null;
+                this.zmodemActive = false;
+                this.setZmodem(false);
+              }
             });
         });
         zsession.start();
@@ -1681,10 +1733,14 @@ export class TerminalSession {
     }
   }
 
- cancelZmodem() {
+  cancelZmodem() {
     const zsession = this.zsession;
     this.zsession = null;
     this.zmodemActive = false;
+    if (this._zmodemWatchdog) {
+      clearInterval(this._zmodemWatchdog);
+      this._zmodemWatchdog = null;
+    }
     this.discardZmodemHold();
     this._zmodemQuietUntil = Date.now() + 1500;
     if (zsession) {
@@ -2224,6 +2280,10 @@ export class TerminalSession {
       this.zsession = null;
     }
     this.zmodemActive = false;
+    if (this._zmodemWatchdog) {
+      clearInterval(this._zmodemWatchdog);
+      this._zmodemWatchdog = null;
+    }
     if (closePane && this.ws && this.ws.readyState === 1) {
       try {
         this.ws.send(JSON.stringify({ type: 'close' }));
