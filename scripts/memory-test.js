@@ -17,6 +17,7 @@ import {
   MAX_TOTAL_BUFFER_BYTES,
   MAX_PANES,
   appendBufferChunk,
+  chunkBase64,
   trimBuffer,
   bufferBytesOf,
   enforceTotalBufferLimit,
@@ -68,15 +69,21 @@ check('MAX_TOTAL_BUFFER_BYTES is 24 MiB', MAX_TOTAL_BUFFER_BYTES, 24 * 1024 * 10
 check('MAX_PANES is 32', MAX_PANES, 32);
 
 /* ------------------------------------------------------------------ */
-/* 2. stored-size accounting (base64, not raw)                          */
+/* 2. stored-size accounting (raw bytes, base64 only on send)           */
 /* ------------------------------------------------------------------ */
 
 {
   const pane = fakePane();
   const entry = appendBufferChunk(pane, Buffer.alloc(3000, 0x61));
   check('raw size recorded for reference', entry.size, 3000);
-  check('stored cost is base64 length', entry.cost, entry.b64.length);
-  checkTrue('stored cost is larger than raw size', entry.cost > entry.size);
+  /*
+   * 缓冲里现在存原始 Buffer，不再预转 base64。
+   * 成本就是原字节数 —— 这样同样额度能多存 1/3 的历史。
+   */
+  check('stored cost equals raw size', entry.cost, entry.size);
+  checkTrue('entry keeps the raw buffer', Buffer.isBuffer(entry.buf));
+  check('no pre-encoded base64 kept', entry.b64, undefined);
+  check('chunkBase64 converts on demand', chunkBase64(entry), Buffer.alloc(3000, 0x61).toString('base64'));
   check('pane.bufferBytes tracks stored cost', pane.bufferBytes, entry.cost);
   check('bufferBytesOf recomputes from chunks', bufferBytesOf(pane), entry.cost);
   check('first seq is 1', entry.seq, 1);
@@ -98,7 +105,7 @@ check('MAX_PANES is 32', MAX_PANES, 32);
   checkTrue('some old chunks were evicted', pane.buffer.length < 40);
   check('newest seq is preserved', pane.buffer[pane.buffer.length - 1].seq, pane.seq);
   check('seq keeps increasing across evictions', pane.seq, 40);
-  checkTrue('every kept chunk has cost', pane.buffer.every((c) => c.cost === c.b64.length));
+  checkTrue('every kept chunk has cost', pane.buffer.every((c) => c.cost === c.size));
 }
 
 /* ------------------------------------------------------------------ */

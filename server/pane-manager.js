@@ -9,9 +9,12 @@ import { mapError } from './ssh.js';
 const { Client } = ssh2;
 
 /**
- * Per-pane replay buffer limit, measured in *stored* bytes (the base64 string
- * that is actually kept in memory, not the raw chunk length — base64 is ~4/3
- * larger than the payload, and V8 keeps one-byte strings for ASCII).
+ * Per-pane replay buffer limit, measured in stored bytes.
+ *
+ * 缓冲里存的是原始 Buffer 而不是 base64 字符串：
+ * base64 比原数据大 1/3，24 MB 的额度如果按 base64 存，
+ * 实际要吃掉 32 MB 内存。改成存原始字节、发送时才转 base64，
+ * 同样的额度能多存 1/3 的历史。
  */
 export const MAX_BUFFER_BYTES = 1 * 1024 * 1024;
 /** Total replay-buffer budget across every server-side pane. */
@@ -25,6 +28,8 @@ const panes = new Map();
 
 function storedCost(chunk) {
   if (chunk && typeof chunk.cost === 'number') return chunk.cost;
+  // 优先按原始字节算成本；老格式（只有 b64）回退到字符串长度
+  if (chunk && typeof chunk.size === 'number') return chunk.size;
   return chunk && chunk.b64 ? chunk.b64.length : 0;
 }
 
@@ -57,13 +62,25 @@ export function trimBuffer(pane, maxBytes = MAX_BUFFER_BYTES) {
  * without a real SSH connection.
  */
 export function appendBufferChunk(pane, chunk) {
-  const b64 = chunk.toString('base64');
   pane.seq = (pane.seq || 0) + 1;
-  const entry = { seq: pane.seq, b64, size: chunk.length, cost: b64.length };
+  /*
+   * 只存原始字节，不预转 base64。
+   * 以前每次追加都要 toString('base64') 生成一个 1.33 倍的字符串并常驻，
+   * 现在省下这 33%，发送时才按需转换。
+   */
+  const entry = { seq: pane.seq, buf: chunk, size: chunk.length, cost: chunk.length };
   pane.buffer.push(entry);
   pane.bufferBytes = (pane.bufferBytes || 0) + entry.cost;
   trimBuffer(pane, MAX_BUFFER_BYTES);
   return entry;
+}
+
+/** 取一个缓冲条目的 base64 内容（按需转换，不常驻）。 */
+export function chunkBase64(entry) {
+  if (!entry) return '';
+  if (typeof entry.b64 === 'string') return entry.b64; // 兼容老格式
+  if (entry.buf) return entry.buf.toString('base64');
+  return '';
 }
 
 /** Stored bytes across every pane currently in the registry. */
@@ -219,7 +236,7 @@ class Pane {
     const entry = appendBufferChunk(this, chunk);
     enforceTotalBufferLimit();
     this.lastActivity = Date.now();
-    this.send({ type: 'data', b64: entry.b64, seq: entry.seq });
+    this.send({ type: 'data', b64: chunkBase64(entry), seq: entry.seq });
     this.writeLog(chunk);
   }
 
@@ -253,7 +270,9 @@ class Pane {
       })
     );
     for (const chunk of this.buffer) {
-      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'data', b64: chunk.b64, seq: chunk.seq, replay: true }));
+      if (ws.readyState === 1) {
+        ws.send(JSON.stringify({ type: 'data', b64: chunkBase64(chunk), seq: chunk.seq, replay: true }));
+      }
     }
     if (this.agent) {
       ws.send(JSON.stringify({ type: 'agent', ...this.agent }));
@@ -485,7 +504,9 @@ export function paneRead(paneId, lines = 80) {
   const pane = panes.get(paneId);
   if (!pane) throw new Error('窗格不存在');
   // Decode once so multi-byte characters split across chunks stay intact.
-  const text = Buffer.concat(pane.buffer.map((chunk) => Buffer.from(chunk.b64, 'base64'))).toString('utf8');
+  const text = Buffer.concat(
+    pane.buffer.map((chunk) => (chunk.buf ? chunk.buf : Buffer.from(chunk.b64 || '', 'base64')))
+  ).toString('utf8');
   const plain = stripAnsi(text);
   const rows = plain.split(/\r?\n/);
   return rows.slice(-clamp(lines, 1, 2000, 80)).join('\n');
