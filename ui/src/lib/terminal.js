@@ -2,6 +2,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { CanvasAddon } from '@xterm/addon-canvas';
 import { themeOf } from './themes.js';
 import { detectScreen, applyTransition, labelFor, STATE_LABEL } from './agent-detect.js';
 import {
@@ -124,6 +125,8 @@ export class TerminalSession {
     this.term = null;
     this.fitAddon = null;
     this.searchAddon = null;
+    // canvas addon 的位图由 term.dispose() 释放，这里只断开引用
+    this.canvasAddon = null;
     this.sentry = null;
     this.zsession = null;
     this.zmodemActive = false;
@@ -289,6 +292,28 @@ export class TerminalSession {
     );
 
     term.open(this.hostEl);
+
+    /*
+     * Canvas 渲染器。
+     *
+     * 默认的 DOM 渲染器为每个字符、每种样式创建真实的 DOM 节点 ——
+     * 一个 200×50 的终端就是上万个元素，内存和重排开销都很大。
+     * Canvas 把所有字符画在同一张位图上，DOM 节点数从"上万"降到"几个"。
+     *
+     * 必须在 term.open() 之后加载（open 会创建 DOM 结构），
+     * 失败时静默回退到 DOM 渲染器 —— 某些环境拿不到 canvas context。
+     */
+    try {
+      this.canvasAddon = new CanvasAddon();
+      term.loadAddon(this.canvasAddon);
+    } catch (err) {
+      // 加载失败不影响终端可用性，只是继续用 DOM 渲染
+      this.canvasAddon = null;
+      if (typeof console !== 'undefined') {
+        console.warn('[myssh] canvas 渲染器不可用，回退到 DOM：', err && err.message);
+      }
+    }
+
     term.parser.registerOscHandler(7501, (data) => {
       this.setAgentStatus(data);
       return true;

@@ -19,7 +19,16 @@ import Icon from './Icon.jsx';
 import { paneOrder } from '../store.js';
 import FindBar from './FindBar.jsx';
 import ZmodemDialog from './ZmodemDialog.jsx';
-import SftpPanel from './SftpPanel.jsx';
+import { lazyDialog } from './LazyDialog.jsx';
+
+/*
+ * SFTP 面板懒加载。
+ *
+ * 它依赖 lib/sftp.js（约 9KB）和一堆文件操作逻辑，
+ * 但用户绝大多数时候不打开 SFTP。切成独立 chunk 后，
+ * 启动时不用解析这部分代码，打开时才加载。
+ */
+const SftpPanel = lazyDialog(() => import('./SftpPanel.jsx'));
 import { STATE_LABEL } from '../lib/agent-detect.js';
 import { openSftp } from '../lib/sftp.js';
 
@@ -230,8 +239,11 @@ export default function TerminalPane({ tab, pane, active }) {
         </div>
       )}
       {/* SFTP 面板挂在这个窗格上，大小和位置跟随窗格 */}
-      {/* 每个窗格都渲染自己的 SFTP 面板，未打开时是 hidden，多个窗格可以同时用 */}
-      <SftpPanel pane={pane} />
+      {/*
+       * 只在打开时才渲染 —— 这样懒加载才真的有意义。
+       * 之前是"总渲染、未打开时 hidden"，那样模块仍会被加载解析。
+       */}
+      {pane.sftp && pane.sftp.open ? <SftpPanel pane={pane} /> : null}
       <div
         className="pane-actions"
         role="toolbar"

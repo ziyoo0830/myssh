@@ -79,16 +79,39 @@ console.log('\n── 上传进度定时器会自己停 ──');
   check('源码里有 clearInterval', /!this\.zmodem \|\| !this\.zmodem\.active\) \{\s*clearInterval\(tick\)/.test(termSrc));
 }
 
-console.log('\n── 主进程 Chromium 内存开关 ──');
+console.log('\n── Canvas 渲染器 ──');
 {
-  check('限制了 V8 堆大小', /max-old-space-size/.test(mainSrc), '512MB');
-  check('关掉 MediaSessionService', /MediaSessionService/.test(mainSrc));
-  check('关掉打印预览', /disable-print-preview/.test(mainSrc));
-  check('限制 GPU 缓存', /gpu-program-cache-size-kb/.test(mainSrc));
+  /*
+   * 曾经尝试过给 Chromium 加 --max-old-space-size 之类的开关，
+   * 但实测收益不明显，已撤掉。这里改为检查真正生效的优化。
+   */
+  check('引入了 canvas addon', /@xterm\/addon-canvas/.test(termSrc));
   check(
-    '开关在 whenReady 之前设置',
-    mainSrc.indexOf('appendSwitch') < mainSrc.indexOf('app.whenReady()'),
-    '晚了就不生效'
+    'canvas 在 term.open() 之后加载',
+    termSrc.indexOf('new CanvasAddon()') > termSrc.indexOf('term.open(this.hostEl)'),
+    'open 之前加载会失败'
+  );
+  check('加载失败会回退到 DOM', /canvas 渲染器不可用/.test(termSrc));
+  check('dispose 时释放 canvas 引用', /canvasAddon = null/.test(termSrc));
+
+  const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+  check('package.json 声明了依赖', Boolean(pkg.dependencies['@xterm/addon-canvas']), pkg.dependencies['@xterm/addon-canvas']);
+}
+
+console.log('\n── 懒加载 ──');
+{
+  const buildSrc = fs.readFileSync('scripts/build-ui.mjs', 'utf8');
+  const dialogSrc = fs.readFileSync('ui/src/components/DialogHost.jsx', 'utf8');
+  const paneSrc = fs.readFileSync('ui/src/components/TerminalPane.jsx', 'utf8');
+
+  check('构建开启了代码分割', /splitting: true/.test(buildSrc), '否则 lazy 无效');
+  check('设置了 chunk 输出目录', /chunkNames/.test(buildSrc));
+  check('设置面板是懒加载', /SettingsDialog = lazyDialog/.test(dialogSrc));
+  check('SFTP 面板是懒加载', /SftpPanel = lazyDialog/.test(paneSrc));
+  check(
+    'SFTP 只在打开时渲染',
+    /pane\.sftp && pane\.sftp\.open \? <SftpPanel/.test(paneSrc),
+    '总渲染的话懒加载没意义'
   );
 }
 

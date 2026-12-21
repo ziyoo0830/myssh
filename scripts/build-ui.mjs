@@ -20,6 +20,14 @@ const options = {
   entryNames: 'app',
   assetNames: 'assets/[name]-[hash]',
   format: 'esm',
+  /*
+   * 代码分割：让 React.lazy() 真正切成独立 chunk。
+   * 不开的话 esbuild 会把所有动态 import 内联进主 bundle，
+   * 懒加载就白做了（设置、SFTP 这些用不到的模块照样启动时解析）。
+   * 只有 esm 格式支持 splitting。
+   */
+  splitting: true,
+  chunkNames: 'chunks/[name]-[hash]',
   platform: 'browser',
   target: ['chrome110', 'edge110', 'firefox110', 'safari16'],
   jsx: 'automatic',

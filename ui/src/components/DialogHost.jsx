@@ -1,18 +1,25 @@
 import React from 'react';
 import { useApp } from '../store.js';
 import '../dialogs.css';
+import { lazyDialog } from './LazyDialog.jsx';
+
+/*
+ * 常用的（确认框、输入框、快速连接）直接静态引入 —— 它们要立刻响应。
+ * 其余按需加载：用户平时不打开，没必要在启动时全部解析。
+ */
 import ConfirmDialog from './dialogs/Confirm.jsx';
 import PromptDialog from './dialogs/Prompt.jsx';
 import QuickConnectDialog from './dialogs/QuickConnect.jsx';
-import PropertiesDialog from './dialogs/Properties.jsx';
-import KnownHostsDialog from './dialogs/KnownHosts.jsx';
-import AboutDialog from './dialogs/About.jsx';
-import ShortcutsDialog from './dialogs/Shortcuts.jsx';
-import SettingsDialog from './dialogs/Settings.jsx';
-import HermesDialog from './dialogs/Hermes.jsx';
-import AgentStatusDialog from './dialogs/AgentStatus.jsx';
-import DockHelpDialog from './dialogs/DockHelp.jsx';
-import NotifyIntroDialog from './dialogs/NotifyIntro.jsx';
+
+/* 懒加载：这些打开频率低，切成独立 chunk */
+const PropertiesDialog = lazyDialog(() => import('./dialogs/Properties.jsx'));
+const KnownHostsDialog = lazyDialog(() => import('./dialogs/KnownHosts.jsx'));
+const AboutDialog = lazyDialog(() => import('./dialogs/About.jsx'));
+const ShortcutsDialog = lazyDialog(() => import('./dialogs/Shortcuts.jsx'));
+const SettingsDialog = lazyDialog(() => import('./dialogs/Settings.jsx'));
+const AgentStatusDialog = lazyDialog(() => import('./dialogs/AgentStatus.jsx'));
+const DockHelpDialog = lazyDialog(() => import('./dialogs/DockHelp.jsx'));
+const NotifyIntroDialog = lazyDialog(() => import('./dialogs/NotifyIntro.jsx'));
 
 /*
  * DialogHost renders the dialog stack held in `state.dialogs`.

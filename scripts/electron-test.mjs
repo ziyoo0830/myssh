@@ -215,7 +215,12 @@ try {
   await page.keyboard.down('Control');
   await page.keyboard.press('Comma');
   await page.keyboard.up('Control');
-  await sleep(900);
+  /*
+   * 设置面板现在是懒加载的：第一次打开要异步拉一个 chunk，
+   * 固定 sleep 不够。等对话框真正渲染出来。
+   */
+  await page.waitForSelector('.dialog-title', { timeout: 15000 });
+  await sleep(400);
   const settingsTitle = await page.evaluate(() => (document.querySelector('.dialog-title') || {}).textContent || '');
   check('Ctrl+, 打开偏好设置', settingsTitle.includes('偏好设置'), settingsTitle);
   const themeSwitched = await page.evaluate(() => {
@@ -228,12 +233,21 @@ try {
   await sleep(700);
   const tuiBars = await page.evaluate(() => document.querySelectorAll('.pane-tui-bar').length);
   check('TUI 不再额外占一行状态栏', tuiBars === 0, String(tuiBars));
-  /* 状态 + 时长并进右上角：idle 12s */
-  const barText = await page.evaluate(() => {
-    const el = document.querySelector('.pane .pane-agent-time');
-    return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+  /*
+   * 状态只显示图标，不再写 working/done 文字和时长。
+   * 之前文字会在两个状态间跳动，整行宽度变化看着刺眼（已按用户要求移除）。
+   */
+  const agentBadge = await page.evaluate(() => {
+    const icon = document.querySelector('.pane .pane-agent');
+    const timeText = document.querySelector('.pane .pane-agent-time');
+    return {
+      hasIcon: Boolean(icon),
+      iconClass: icon ? icon.className : '',
+      hasTimeText: Boolean(timeText),
+    };
   });
-  check('右上角显示 状态 + 时长', /^(working|idle|blocked|done|error)\s+\d+[smh]/.test(barText), barText);
+  check('右上角有状态图标', agentBadge.hasIcon, agentBadge.iconClass);
+  check('不再显示状态文字/时长', !agentBadge.hasTimeText, '只用图标');
 
   /* 打开「注入 TUI 提示符」后新开的会话应拿到 [user@host dir]$ */
   const promptInjected = await page.evaluate(async () => {
