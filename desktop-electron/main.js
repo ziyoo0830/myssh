@@ -150,6 +150,46 @@ if (!gotLock) {
   const noGpu = process.env.MYSSH_NO_GPU === '1';
   const singleProcess = process.env.MYSSH_SINGLE_PROCESS === '1';
 
+  /*
+   * 默认就关掉一批用不到的 Chromium 特性。
+   *
+   * 这些对终端应用没有任何用处，但会各自占几 MB 常驻内存
+   * （有的还会起额外的进程/线程）：
+   *   MediaSessionService    媒体会话（终端不播放音视频）
+   *   HardwareMediaKeyHandling 键盘媒体键
+   *   GlobalMediaControls    全局媒体控制条
+   *   PrintPreview           打印预览子系统
+   *   OptimizationHints      页面优化提示（需要联网拉配置）
+   *   InterestFeedContentSuggestions 内容推荐
+   *   Translate              网页翻译
+   *   BackForwardCache       前进/后退缓存（我们不用历史导航）
+   *
+   * 用 MYSSH_NO_TRIMMING=1 可以全部关掉这套优化（排查问题用）。
+   */
+  if (process.env.MYSSH_NO_TRIMMING !== '1') {
+    /*
+     * 注意：appendSwitch 对同一个开关是"后写覆盖先写"，
+     * 所以所有要禁用的特性必须在一次调用里给全。
+     */
+    const offFeatures = [
+      'MediaSessionService',
+      'HardwareMediaKeyHandling',
+      'GlobalMediaControls',
+      'PrintPreview',
+      'OptimizationHints',
+      'InterestFeedContentSuggestions',
+      'Translate',
+      'BackForwardCache',
+      'PaintHolding',
+    ];
+    app.commandLine.appendSwitch('disable-features', offFeatures.join(','));
+    /* 不预读、不预热：终端应用不需要，省下后台网络和内存 */
+    app.commandLine.appendSwitch('disable-background-networking');
+    app.commandLine.appendSwitch('disable-component-update');
+    app.commandLine.appendSwitch('disable-domain-reliability');
+    log('已关闭用不到的 Chromium 特性');
+  }
+
   if (noGpu) {
     /*
      * 关 GPU 加速的完整做法是三个开关一起用：

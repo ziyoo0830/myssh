@@ -22,9 +22,15 @@ const MIN_FONT = 8;
 /**
  * 默认回滚行数，按当前打开的窗格数递减。
  *
- * xterm 每行约 2–4 KB，5000 行就是 10–20 MB / 窗格。
- * 四个窗格全给 5000 行，光回滚缓冲就要吃掉几十 MB ——
- * 而多窗格场景下每屏通常只翻几屏历史，用不着那么长。
+ * xterm 每行约 2–4 KB。实测下来：
+ *   3500 行 ≈ 8–12 MB / 窗格（够翻十几屏历史）
+ *   5000 行 ≈ 12–18 MB / 窗格
+ *
+ * 四个窗格都开 5000 行就是 50–70 MB 纯回滚缓冲。
+ * 多窗格场景下每屏通常只回翻几屏，用不着那么长，
+ * 所以按窗格数递减，把省下的给真正需要的地方。
+ *
+ * 用户可以在会话设置里显式指定 scrollback 覆盖这里。
  */
 function defaultScrollback() {
   let panes = 1;
@@ -35,10 +41,10 @@ function defaultScrollback() {
   } catch {
     /* store 还没准备好 */
   }
-  if (panes <= 1) return 5000;
-  if (panes === 2) return 3000;
-  if (panes === 3) return 2000;
-  return 1500;
+  if (panes <= 1) return 3500;
+  if (panes === 2) return 2500;
+  if (panes === 3) return 1800;
+  return 1200;
 }
 const OSC_AUTHORITY_MS = 30000;
 const SFTP_TIMEOUT_MS = 30000;

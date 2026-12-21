@@ -334,7 +334,15 @@ try {
     tableState.hasTable ? JSON.stringify(tableState.rows) : tableState.empty
   );
   if (tableState.hasTable && tableState.rows.length) {
-    check('每行有中文状态', tableState.rows.every((r) => /工作中|空闲|已完成|等待输入|异常|未启动/.test(r.state)), JSON.stringify(tableState.rows.map((r) => r.state)));
+    /*
+     * 状态可能是：工作中 / 空闲 / 已完成 / 等待输入 / 异常 / 未启动，
+     * 或者是「运行中 (外部)」—— 那是别的 SSH 客户端跑的 agent。
+     */
+    check(
+      '每行有中文状态',
+      tableState.rows.every((r) => /工作中|空闲|已完成|等待输入|异常|未启动|运行中/.test(r.state)),
+      JSON.stringify(tableState.rows.map((r) => r.state))
+    );
     /*
      * 只有在本程序窗格里跑的 agent 才有「定位」按钮；
      * 未启动的、以及别的 SSH 客户端跑的（外部）都没有。
