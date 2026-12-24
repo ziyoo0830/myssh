@@ -18,6 +18,8 @@ Thumbs.db
 .vscode/
 .idea/
 
-# DSH 符号链接目录与第三方工作区，不属于本项目
+# DSH workspace dirs (do not commit into this repo)
 plugins/
 wb-gateway/
+__pycache__/
+*.pyc

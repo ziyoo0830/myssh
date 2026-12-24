@@ -139,6 +139,7 @@ myssh/
 ├─ ui/src/             React 界面
 │  ├─ components/      终端、分屏、SFTP、对话框…
 │  └─ lib/             终端会话、快捷键、菜单动作、代理检测规则
+├─ tools/etf-flow/     ETF 主力资金监控（独立工具，见其 README）
 ├─ public/             index.html + vendor/zmodem.js
 └─ scripts/            构建、打包、部署、测试脚本
 ```
